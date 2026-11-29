@@ -61,6 +61,7 @@ class ToolViewModel @Inject constructor(
     val progress: StateFlow<Float?> = _progress.asStateFlow()
 
     private var processingJob: Job? = null
+    private var pageCountRequestToken: Long = 0L
 
     // Per-tool config state
     val pageRangeConfig = MutableStateFlow(PageRangeConfig())
@@ -87,6 +88,9 @@ class ToolViewModel @Inject constructor(
     val pdfToWordConfig = MutableStateFlow(PdfToWordConfig())
     val excelToPdfConfig = MutableStateFlow(ExcelToPdfConfig())
     val pptToPdfConfig = MutableStateFlow(PptToPdfConfig())
+    val pdfToMarkdownConfig = MutableStateFlow(PdfToMarkdownConfig())
+    val reduceImageSizeConfig = MutableStateFlow(ReduceImageSizeConfig())
+
     var currentToolId: String? = null
         private set
 
@@ -138,18 +142,42 @@ class ToolViewModel @Inject constructor(
 
     // Actions
     fun addFiles(uris: List<Uri>) {
-        _selectedFiles.value = _selectedFiles.value + uris
+        val previousFiles = _selectedFiles.value
+        val updatedFiles = previousFiles + uris
+        _selectedFiles.value = updatedFiles
+        invalidatePageCountIfPrimaryChanged(previousFiles, updatedFiles)
     }
 
     fun removeFile(index: Int) {
-        val current = _selectedFiles.value.toMutableList()
-        if (index in current.indices) {
-            current.removeAt(index)
-            _selectedFiles.value = current
-            if (current.isEmpty()) {
-                _pageCount.value = null
-            }
+        val previousFiles = _selectedFiles.value
+        val updatedFiles = previousFiles.toMutableList()
+        if (index in updatedFiles.indices) {
+            updatedFiles.removeAt(index)
+            _selectedFiles.value = updatedFiles
+            invalidatePageCountIfPrimaryChanged(previousFiles, updatedFiles)
         }
+    }
+
+    fun removeScanFile(index: Int) {
+        val previousFiles = _selectedFiles.value
+        val updatedFiles = previousFiles.toMutableList()
+        if (index !in updatedFiles.indices) {
+            return
+        }
+
+        updatedFiles.removeAt(index)
+        _selectedFiles.value = updatedFiles
+
+        val updatedRotations = scanConfig.value.rotations.toMutableList()
+        if (index in updatedRotations.indices) {
+            updatedRotations.removeAt(index)
+        }
+        while (updatedRotations.size > updatedFiles.size) {
+            updatedRotations.removeAt(updatedRotations.lastIndex)
+        }
+        scanConfig.value = scanConfig.value.copy(rotations = updatedRotations)
+
+        invalidatePageCountIfPrimaryChanged(previousFiles, updatedFiles)
     }
 
     /**
@@ -166,6 +194,12 @@ class ToolViewModel @Inject constructor(
         _outputUris.value = emptyList()
         _pageCount.value = null
         _progress.value = null
+        ocrConfig.value = ocrConfig.value.copy(ocrResultText = "")
+        compareConfig.value = compareConfig.value.copy(
+            fileBUri = null,
+            diffLines = emptyList(),
+            visualDifferences = emptyList()
+        )
     }
 
     /**
@@ -200,6 +234,8 @@ class ToolViewModel @Inject constructor(
         pdfToWordConfig.value = PdfToWordConfig()
         excelToPdfConfig.value = ExcelToPdfConfig()
         pptToPdfConfig.value = PptToPdfConfig()
+        pdfToMarkdownConfig.value = PdfToMarkdownConfig()
+        reduceImageSizeConfig.value = ReduceImageSizeConfig()
     }
 
     fun isFavorite(toolId: String): Boolean {
@@ -215,10 +251,15 @@ class ToolViewModel @Inject constructor(
     }
 
     fun loadPageCount(context: Context, uri: Uri) {
+        val requestToken = ++pageCountRequestToken
+        _pageCount.value = null
         viewModelScope.launch {
-            _pageCount.value = runCatching {
+            val pageCount = runCatching {
                 pdfPreviewRepository.getPageCount(context, uri)
             }.getOrNull()
+            if (pageCountRequestToken == requestToken && selectedFiles.value.firstOrNull() == uri) {
+                _pageCount.value = pageCount
+            }
         }
     }
 
@@ -231,7 +272,13 @@ class ToolViewModel @Inject constructor(
     }
 
     fun updateSelectedFiles(uris: List<Uri>) {
+        val previousFiles = _selectedFiles.value
         _selectedFiles.value = uris
+        invalidatePageCountIfPrimaryChanged(previousFiles, uris)
+    }
+
+    fun clearProcessingError() {
+        if (_uiState.value is ToolUiState.Error) _uiState.value = ToolUiState.Idle
     }
 
     suspend fun getPageCountSuspend(context: Context, uri: Uri): Int {
@@ -308,11 +355,17 @@ class ToolViewModel @Inject constructor(
                         onProcessingSuccess(toolId, context, result)
                     }
                     "compress_pdf" -> {
-                        val preferences = userPreferencesRepository.preferences.first()
+                        val tier = compressConfig.value.tier
+                        val defaultQuality = userPreferencesRepository.preferences.first().compressionQuality
+                        val quality = when (tier) {
+                            CompressTier.BASIC -> defaultQuality + 20
+                            CompressTier.RECOMMENDED -> defaultQuality
+                            CompressTier.EXTREME -> defaultQuality - 20
+                        }.coerceIn(30, 100)
                         val result = pdfProcessor.compressPdf(
                             context = context,
                             uri = files.first(),
-                            quality = preferences.compressionQuality,
+                            quality = quality,
                             onProgress = progressReporter("Compressing pages")
                         )
                         onProcessingSuccess(toolId, context, result)
@@ -470,16 +523,31 @@ class ToolViewModel @Inject constructor(
                     }
                     "redact_pdf" -> {
                         val c = redactConfig.value
-                        val textToRedact = if (c.textToRedact.isEmpty()) null else c.textToRedact
+                        val findText = c.redactionMode == "text_search"
+                        val textToRedact = if (findText) {
+                            c.textToRedact.trim().also { require(it.isNotEmpty()) { "Enter the text to redact." } }
+                        } else null
                         val result = pdfProcessor.redactPdf(
-                            context, files.first(), c.pageIndex,
-                            c.x, c.y, c.width, c.height, textToRedact
+                            context = context,
+                            uri = files.first(),
+                            pageIndex = c.pageIndex,
+                            x = c.x,
+                            y = c.y,
+                            width = if (findText) 0f else c.width,
+                            height = if (findText) 0f else c.height,
+                            textToRedact = textToRedact,
+                            redactionStyle = c.redactionStyle,
+                            sanitizeMetadata = c.sanitizeMetadata
                         )
                         onProcessingSuccess(toolId, context, result)
                     }
                     "pdf_forms", "fill_pdf_fields" -> {
                         val c = formConfig.value
-                        val result = pdfProcessor.fillPdfFields(context, files.first(), c.fieldValues)
+                        val result = if (c.placements.isEmpty()) {
+                            pdfProcessor.fillPdfFields(context, files.first(), c.fieldValues)
+                        } else {
+                            pdfProcessor.buildPdfForm(context, files.first(), c.placements)
+                        }
                         onProcessingSuccess(toolId, context, result)
                     }
                     "scan_to_pdf" -> {
@@ -496,8 +564,14 @@ class ToolViewModel @Inject constructor(
                     "compare_pdf" -> {
                         val c = compareConfig.value
                         val fileB = c.fileBUri ?: throw IllegalArgumentException("No comparison file selected")
-                        val diffs = pdfProcessor.comparePdf(context, files.first(), fileB)
-                        compareConfig.value = c.copy(diffLines = diffs)
+                        require(c.compareText || c.compareVisual) { "Select a comparison method." }
+                        val diffs = if (c.compareText) {
+                            pdfProcessor.comparePdf(context, files.first(), fileB, allowEmptyText = c.compareVisual)
+                        } else emptyList()
+                        val pages = if (c.compareVisual) {
+                            pdfProcessor.findVisualDifferences(context, files.first(), fileB)
+                        } else emptyList()
+                        compareConfig.value = c.copy(diffLines = diffs, visualDifferences = pages)
                         _outputUris.value = emptyList()
                         _uiState.value = ToolUiState.Success(emptyList())
                     }
@@ -508,11 +582,12 @@ class ToolViewModel @Inject constructor(
                     }
                     "html_to_pdf" -> {
                         val c = htmlConfig.value
+                        require(c.hasInput) { "Enter a web page URL or select an HTML file." }
                         val result = pdfProcessor.convertHtmlToPdf(
                             context = context,
                             htmlContent = c.htmlContent,
                             inputType = c.inputType,
-                            url = c.url,
+                            url = c.url.trim(),
                             loadJs = c.loadJs,
                             loadBackgroundGraphics = c.loadBackgroundGraphics,
                             pageScale = c.pageScale,
@@ -564,6 +639,54 @@ class ToolViewModel @Inject constructor(
                         val result = pdfProcessor.convertPdfToExcel(context, files.first())
                         onProcessingSuccess(toolId, context, result)
                     }
+                    "pdf_to_markdown" -> {
+                        val c = pdfToMarkdownConfig.value
+                        val preferences = userPreferencesRepository.preferences.first()
+                        val result = pdfProcessor.convertPdfToMarkdown(
+                            context = context,
+                            uri = files.first(),
+                            runOcr = c.runOcr,
+                            ocrLanguage = preferences.ocrLanguage,
+                            includePageBorders = c.includePageBorders
+                        )
+                        onProcessingSuccess(toolId, context, result)
+                    }
+                    "reduce_image_size" -> {
+                        val c = reduceImageSizeConfig.value
+                        val effectiveQuality = if (!c.isCustomMode) {
+                            when (c.preset) {
+                                ImageCompressPreset.LOW -> 85
+                                ImageCompressPreset.RECOMMENDED -> 70
+                                ImageCompressPreset.EXTREME -> 45
+                            }
+                        } else {
+                            c.quality
+                        }
+                        val effectiveScale = if (!c.isCustomMode) {
+                            when (c.preset) {
+                                ImageCompressPreset.LOW -> 1.0f
+                                ImageCompressPreset.RECOMMENDED -> 0.85f
+                                ImageCompressPreset.EXTREME -> 0.65f
+                            }
+                        } else {
+                            c.resizeScale
+                        }
+                        val effectiveTargetKb = if (!c.isCustomMode) null else c.targetSizeKb
+                        val results = pdfProcessor.reduceImageSize(
+                            context = context,
+                            uris = files,
+                            quality = effectiveQuality,
+                            targetSizeKb = effectiveTargetKb,
+                            resizeScale = effectiveScale,
+                            outputFormat = c.outputFormat,
+                            onProgress = progressReporter("Compressing images")
+                        )
+                        if (results.size == 1) {
+                            onProcessingSuccess(toolId, context, results.first())
+                        } else {
+                            onProcessingSuccessMultiple(toolId, context, results)
+                        }
+                    }
                     else -> {
                         _uiState.value = ToolUiState.Error("Unknown tool: $toolId")
                     }
@@ -571,6 +694,9 @@ class ToolViewModel @Inject constructor(
             } catch (e: CancellationException) {
                 _progress.value = null
                 _uiState.value = ToolUiState.Idle
+            } catch (e: OutOfMemoryError) {
+                System.gc()
+                _uiState.value = ToolUiState.Error("This PDF is too large to process safely on this device. Try a smaller file or fewer pages.")
             } catch (e: Exception) {
                 _uiState.value = ToolUiState.Error(e.message ?: "An error occurred during processing")
             } finally {
@@ -616,6 +742,13 @@ class ToolViewModel @Inject constructor(
             progress = normalized,
             statusMessage = "$statusPrefix ${(normalized * 100).toInt()}%"
         )
+    }
+
+    private fun invalidatePageCountIfPrimaryChanged(previousFiles: List<Uri>, currentFiles: List<Uri>) {
+        if (previousFiles.firstOrNull() != currentFiles.firstOrNull()) {
+            pageCountRequestToken++
+            _pageCount.value = null
+        }
     }
 
     private fun getFileName(context: Context, uri: Uri): String {

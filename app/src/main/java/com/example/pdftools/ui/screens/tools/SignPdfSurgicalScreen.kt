@@ -6,7 +6,6 @@ import android.graphics.BitmapFactory
 import android.graphics.Paint
 import android.net.Uri
 import android.widget.Toast
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -664,133 +663,7 @@ fun SignConfigPanel(
             }
         }
 
-        // 2. Security Configuration Card
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(containerColor = containerColor),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-        ) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
-            ) {
-                Text(
-                    text = "Security & Verification",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-
-                // OTP Toggle
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Require SMS OTP Verification",
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Text(
-                            text = "Verifies identity via instant passcode check.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Switch(
-                        checked = config.otpEnabled,
-                        onCheckedChange = { onConfigChange(config.copy(otpEnabled = it)) },
-                        colors = SwitchDefaults.colors(checkedThumbColor = accentColor, checkedTrackColor = accentColor.copy(alpha = 0.5f))
-                    )
-                }
-
-                AnimatedVisibility(visible = config.otpEnabled) {
-                    OutlinedTextField(
-                        value = config.otpRecipient,
-                        onValueChange = { onConfigChange(config.copy(otpRecipient = it)) },
-                        modifier = Modifier.fillMaxWidth(),
-                        label = { Text("Recipient Phone Number") },
-                        placeholder = { Text("+1 (555) 019-2834") },
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = accentColor,
-                            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer
-                        ),
-                        shape = RoundedCornerShape(8.dp)
-                    )
-                }
-
-                Divider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-
-                // Digital Certificate Toggle
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Apply Digital Cryptographic Certificate",
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Text(
-                            text = "Embeds tamper-evident digital validation (AATL).",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Switch(
-                        checked = config.digitalCertificateEnabled,
-                        onCheckedChange = { onConfigChange(config.copy(digitalCertificateEnabled = it)) },
-                        colors = SwitchDefaults.colors(checkedThumbColor = accentColor, checkedTrackColor = accentColor.copy(alpha = 0.5f))
-                    )
-                }
-
-                AnimatedVisibility(visible = config.digitalCertificateEnabled) {
-                    var menuExpanded by remember { mutableStateOf(false) }
-                    val certs = listOf("ProForma Default CA", "Adobe Trust Certificate", "GlobalSign Premium Certificate")
-
-                    Box(modifier = Modifier.fillMaxWidth()) {
-                        OutlinedTextField(
-                            value = config.selectedCertificate,
-                            onValueChange = {},
-                            readOnly = true,
-                            modifier = Modifier.fillMaxWidth(),
-                            label = { Text("Select Authority Certificate") },
-                            trailingIcon = {
-                                IconButton(onClick = { menuExpanded = true }) {
-                                    Icon(Icons.Default.ArrowDropDown, contentDescription = null)
-                                }
-                            },
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = accentColor,
-                                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer
-                            ),
-                            shape = RoundedCornerShape(8.dp)
-                        )
-
-                        DropdownMenu(
-                            expanded = menuExpanded,
-                            onDismissRequest = { menuExpanded = false },
-                            modifier = Modifier.fillMaxWidth(0.8f)
-                        ) {
-                            certs.forEach { cert ->
-                                DropdownMenuItem(
-                                    text = { Text(cert) },
-                                    onClick = {
-                                        onConfigChange(config.copy(selectedCertificate = cert))
-                                        menuExpanded = false
-                                    }
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        Text("Your signature appears as an image on the PDF.", color = MaterialTheme.colorScheme.onSurfaceVariant)
 
         Spacer(modifier = Modifier.weight(1f))
 

@@ -45,7 +45,7 @@ class ScanViewModelTest {
         context = ApplicationProvider.getApplicationContext()
         pdfProcessor = mock()
         recentFilesRepository = mock()
-        viewModel = ScanViewModel(pdfProcessor, recentFilesRepository)
+        viewModel = ScanViewModel(pdfProcessor, recentFilesRepository, mock())
     }
 
     @After

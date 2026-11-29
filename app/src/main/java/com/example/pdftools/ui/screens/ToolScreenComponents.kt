@@ -272,6 +272,7 @@ internal fun SuccessCard(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val hasOutputFiles = outputUris.isNotEmpty()
     var triggerAnimation by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         triggerAnimation = true
@@ -373,14 +374,20 @@ internal fun SuccessCard(
                 )
 
                 Text(
-                    text = if (tool.id == "pdf_to_jpg") {
-                        pluralStringResource(
-                            R.plurals.converted_pages_to_images,
-                            outputUris.size,
-                            outputUris.size
-                        )
-                    } else {
-                        stringResource(R.string.document_processed)
+                    text = when {
+                        tool.id == "pdf_to_jpg" && hasOutputFiles -> {
+                            pluralStringResource(
+                                R.plurals.converted_pages_to_images,
+                                outputUris.size,
+                                outputUris.size
+                            )
+                        }
+                        hasOutputFiles -> {
+                            stringResource(R.string.document_processed)
+                        }
+                        else -> {
+                            "Results are ready below."
+                        }
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -394,66 +401,64 @@ internal fun SuccessCard(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    // Open File
-                    Button(
-                        onClick = { openOutputUris(context, tool, outputUris) },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp),
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = accentColor)
-                    ) {
-                        Icon(
-                            Icons.Filled.OpenInNew,
-                            contentDescription = stringResource(R.string.open_result),
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(stringResource(R.string.open_result))
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        // Share
-                        FilledTonalButton(
-                            onClick = { shareOutputUris(context, tool, outputUris) },
+                    if (hasOutputFiles) {
+                        Button(
+                            onClick = { openOutputUris(context, tool, outputUris) },
                             modifier = Modifier
-                                .weight(1f)
+                                .fillMaxWidth()
                                 .height(48.dp),
-                            shape = RoundedCornerShape(12.dp)
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = accentColor)
                         ) {
                             Icon(
-                                Icons.Filled.Share,
-                                contentDescription = stringResource(R.string.share),
-                                modifier = Modifier.size(16.dp)
+                                Icons.Filled.OpenInNew,
+                                contentDescription = stringResource(R.string.open_result),
+                                modifier = Modifier.size(18.dp)
                             )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(stringResource(R.string.share))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(stringResource(R.string.open_result))
                         }
 
-                        // Save to downloads
-                        FilledTonalButton(
-                            onClick = {
-                                saveOutputUrisToDownloads(context, tool, outputUris)
-                            },
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp),
-                            shape = RoundedCornerShape(12.dp)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Icon(
-                                Icons.Filled.Download,
-                                contentDescription = stringResource(R.string.export),
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(stringResource(R.string.export))
+                            FilledTonalButton(
+                                onClick = { shareOutputUris(context, tool, outputUris) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp),
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Icon(
+                                    Icons.Filled.Share,
+                                    contentDescription = stringResource(R.string.share),
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(stringResource(R.string.share))
+                            }
+
+                            FilledTonalButton(
+                                onClick = {
+                                    saveOutputUrisToDownloads(context, tool, outputUris)
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp),
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Icon(
+                                    Icons.Filled.Download,
+                                    contentDescription = stringResource(R.string.export),
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(stringResource(R.string.export))
+                            }
                         }
                     }
 
-                    // Reset button
                     TextButton(
                         onClick = onClear,
                         modifier = Modifier.align(Alignment.CenterHorizontally)

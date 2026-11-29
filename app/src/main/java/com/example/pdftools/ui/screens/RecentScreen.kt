@@ -246,11 +246,12 @@ private fun RecentFileItem(
 
     val formattedDate = rememberFormattedDate(recent.timestamp)
     val sizeStr = rememberFileSize(recent.filePath, context)
+    val available by rememberRecentFileAvailable(recent.filePath)
 
     Card(
         modifier = modifier
             .fillMaxWidth()
-            .clickable {
+            .clickable(enabled = available == true) {
                 onOpen(context)
             },
         shape = RoundedCornerShape(16.dp),
@@ -300,7 +301,7 @@ private fun RecentFileItem(
                 )
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = "$formattedDate - $sizeStr",
+                    text = if (available == false) "File unavailable" else "$formattedDate - $sizeStr",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
                 )
@@ -323,6 +324,7 @@ private fun RecentFileItem(
                 ) {
                     DropdownMenuItem(
                         text = { Text("Open") },
+                        enabled = available == true,
                         onClick = {
                             showMenu = false
                             onOpen(context)
@@ -330,6 +332,7 @@ private fun RecentFileItem(
                     )
                     DropdownMenuItem(
                         text = { Text("Share") },
+                        enabled = available == true,
                         onClick = {
                             showMenu = false
                             onShare(context)

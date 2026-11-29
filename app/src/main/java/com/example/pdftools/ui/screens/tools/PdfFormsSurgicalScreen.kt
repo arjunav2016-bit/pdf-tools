@@ -33,6 +33,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
@@ -49,6 +50,7 @@ import com.example.pdftools.ui.viewmodels.ToolViewModel
 import com.example.pdftools.ui.viewmodels.ToolUiState
 import com.example.pdftools.ui.viewmodels.FormConfig
 import com.example.pdftools.data.FormFieldInfo
+import com.example.pdftools.data.FormFieldPlacement
 import java.util.UUID
 
 enum class FormsStep {
@@ -203,12 +205,14 @@ fun PdfFormsSurgicalScreen(
             val template = pendingTemplate
             val recent = pendingRecent
             if (template != null) {
+                activeIntent = "build"
                 fillerFields.clear()
                 fillerFields.addAll(template.fields)
                 activeFieldIndex = 0
                 currentStep = FormsStep.FILLER
                 pendingTemplate = null
             } else if (recent != null) {
+                activeIntent = "build"
                 fillerFields.clear()
                 fillerFields.addAll(recent.fields)
                 activeFieldIndex = 0
@@ -221,6 +225,7 @@ fun PdfFormsSurgicalScreen(
                 // Read fields if available, otherwise launch builder
                 try {
                     val fields = viewModel.getFormFields(context, selectedFiles.first())
+                        .filter { it.type in listOf("text", "checkbox", "radio", "choice") }
                     if (fields.isNotEmpty()) {
                         fillerFields.clear()
                         fields.forEachIndexed { idx, field ->
@@ -231,12 +236,14 @@ fun PdfFormsSurgicalScreen(
                                     type = when (field.type) {
                                         "checkbox" -> "checkbox"
                                         "choice" -> "dropdown"
+                                        "radio" -> "radio"
                                         else -> "text"
                                     },
                                     x = 0.15f,
                                     y = 0.15f + idx * 0.12f,
                                     options = field.options,
-                                    value = field.value
+                                    value = if (field.type == "radio") (field.value != "Off" && field.value.isNotEmpty()).toString()
+                                        else field.value
                                 )
                             )
                         }
@@ -244,12 +251,15 @@ fun PdfFormsSurgicalScreen(
                         currentStep = FormsStep.FILLER
                     } else {
                         Toast.makeText(context, "No form fields found. Redirecting to Form Builder.", Toast.LENGTH_LONG).show()
+                        activeIntent = "build"
                         builderFields.clear()
                         currentStep = FormsStep.BUILDER
                     }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
                 } catch (e: Exception) {
-                    builderFields.clear()
-                    currentStep = FormsStep.BUILDER
+                    viewModel.resetCurrentRun()
+                    Toast.makeText(context, "Could not read the selected PDF form.", Toast.LENGTH_LONG).show()
                 }
             }
         }
@@ -315,6 +325,7 @@ fun PdfFormsSurgicalScreen(
                 }
                 FormsStep.BUILDER -> {
                     FormBuilderView(
+                        viewModel = viewModel,
                         selectedFile = selectedFiles.firstOrNull(),
                         builderFields = builderFields,
                         activeFieldType = activeFieldType,
@@ -349,12 +360,16 @@ fun PdfFormsSurgicalScreen(
                         },
                         onBack = {
                             if (activeIntent == "fill") {
+                                viewModel.resetCurrentRun()
                                 currentStep = FormsStep.DASHBOARD
                             } else {
+                                builderFields.clear()
+                                builderFields.addAll(fillerFields)
                                 currentStep = FormsStep.BUILDER
                             }
                         },
                         onSubmit = {
+                            if (isProcessing) return@FormFillingView
                             // Populate values in viewModel formConfig and process
                             val valuesMap = fillerFields.associate { it.name to it.value }
                             val fieldsList = fillerFields.map { bf ->
@@ -363,6 +378,7 @@ fun PdfFormsSurgicalScreen(
                                     type = when (bf.type) {
                                         "checkbox" -> "checkbox"
                                         "dropdown" -> "choice"
+                                        "radio" -> "radio"
                                         else -> "text"
                                     },
                                     value = bf.value,
@@ -371,7 +387,15 @@ fun PdfFormsSurgicalScreen(
                             }
                             viewModel.formConfig.value = FormConfig(
                                 fields = fieldsList,
-                                fieldValues = valuesMap
+                                fieldValues = valuesMap,
+                                placements = if (activeIntent == "build") {
+                                    fillerFields.zip(fieldsList) { placement, field ->
+                                        FormFieldPlacement(
+                                            field, placement.x, placement.y, placement.width,
+                                            placement.height, placement.isRequired, placement.borderStyle
+                                        )
+                                    }
+                                } else emptyList()
                             )
                             viewModel.process("fill_pdf_fields", context)
                         }
@@ -619,6 +643,7 @@ fun FormsDashboard(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FormBuilderView(
+    viewModel: ToolViewModel,
     selectedFile: Uri?,
     builderFields: MutableList<BuilderField>,
     activeFieldType: String,
@@ -631,6 +656,18 @@ fun FormBuilderView(
     onStartFilling: () -> Unit
 ) {
     val context = LocalContext.current
+    val preview by produceState<android.graphics.Bitmap?>(null, selectedFile) {
+        value = null
+        if (selectedFile != null) {
+            try {
+                value = viewModel.renderPage(context, selectedFile, pageIndex = 0, width = 800)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Toast.makeText(context, "Could not preview the first page.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
     var showPropertiesSheet by remember { mutableStateOf(false) }
 
     // Display Properties Sheet when field selected
@@ -660,6 +697,7 @@ fun FormBuilderView(
 
             Button(
                 onClick = onStartFilling,
+                enabled = builderFields.isNotEmpty(),
                 colors = ButtonDefaults.buttonColors(containerColor = accentColor),
                 shape = RoundedCornerShape(12.dp)
             ) {
@@ -669,20 +707,24 @@ fun FormBuilderView(
             }
         }
 
-        Box(
+        BoxWithConstraints(
             modifier = Modifier
                 .weight(1f)
-                .fillMaxWidth()
+                .fillMaxWidth(),
+            contentAlignment = Alignment.Center
         ) {
+            val pageRatio = preview?.let { it.width.toFloat() / it.height } ?: 1f
+            val canvasWidth = minOf(maxWidth, maxHeight * pageRatio)
             // Interactive Document Canvas
             BoxWithConstraints(
                 modifier = Modifier
-                    .fillMaxSize()
+                    .size(canvasWidth, canvasWidth / pageRatio)
                     .background(MaterialTheme.colorScheme.surfaceContainerLow)
-                    .pointerInput(Unit) {
+                    .pointerInput(activeFieldType, preview) {
                         detectTapGestures { offset ->
-                            val xPct = offset.x / size.width
-                            val yPct = offset.y / size.height
+                            if (preview == null) return@detectTapGestures
+                            val xPct = (offset.x / size.width).coerceIn(0f, 0.65f)
+                            val yPct = (offset.y / size.height).coerceIn(0f, 0.95f)
                             // Place field
                             val fieldName = "field_${builderFields.size + 1}"
                             val newField = BuilderField(
@@ -697,8 +739,14 @@ fun FormBuilderView(
                         }
                     }
             ) {
-                // Mock doc background representation
-                SimulatedDocumentLines()
+                preview?.let {
+                    androidx.compose.foundation.Image(
+                        bitmap = it.asImageBitmap(),
+                        contentDescription = "First page of the selected PDF",
+                        contentScale = androidx.compose.ui.layout.ContentScale.FillBounds,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
 
                 // Render placed fields
                 builderFields.forEach { field ->

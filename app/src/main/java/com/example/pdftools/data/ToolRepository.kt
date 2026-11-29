@@ -23,6 +23,7 @@ import androidx.compose.material.icons.filled.ListAlt
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.PhotoSizeSelectLarge
 import androidx.compose.material.icons.filled.Pin
 import androidx.compose.material.icons.filled.PresentToAll
 import androidx.compose.material.icons.filled.RotateRight
@@ -115,6 +116,16 @@ class ToolRepository @Inject constructor(
                 descriptionResId = R.string.tool_compress_pdf_desc,
                 name = context.getString(R.string.tool_compress_pdf_name),
                 description = context.getString(R.string.tool_compress_pdf_desc),
+                isImplemented = true
+            ),
+            PdfTool(
+                id = "reduce_image_size",
+                nameResId = R.string.tool_reduce_image_size_name,
+                icon = Icons.Filled.PhotoSizeSelectLarge,
+                category = ToolCategory.OPTIMIZE_PDF,
+                descriptionResId = R.string.tool_reduce_image_size_desc,
+                name = context.getString(R.string.tool_reduce_image_size_name),
+                description = context.getString(R.string.tool_reduce_image_size_desc),
                 isImplemented = true
             ),
             PdfTool(
@@ -239,6 +250,16 @@ class ToolRepository @Inject constructor(
                 descriptionResId = R.string.tool_pdf_to_pdfa_desc,
                 name = context.getString(R.string.tool_pdf_to_pdfa_name),
                 description = context.getString(R.string.tool_pdf_to_pdfa_desc),
+                isImplemented = true
+            ),
+            PdfTool(
+                id = "pdf_to_markdown",
+                nameResId = R.string.tool_pdf_to_markdown_name,
+                icon = Icons.Filled.Code,
+                category = ToolCategory.CONVERT_FROM_PDF,
+                descriptionResId = R.string.tool_pdf_to_markdown_desc,
+                name = context.getString(R.string.tool_pdf_to_markdown_name),
+                description = context.getString(R.string.tool_pdf_to_markdown_desc),
                 isImplemented = true
             ),
 

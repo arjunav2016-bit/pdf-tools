@@ -277,6 +277,8 @@
 
     <string name="tool_compress_pdf_name">Compress PDF</string>
     <string name="tool_compress_pdf_desc">Reduce the file size of a PDF while preserving quality.</string>
+    <string name="tool_reduce_image_size_name">Reduce Image Size</string>
+    <string name="tool_reduce_image_size_desc">Compress and resize images to reduce file size while preserving quality.</string>
     <string name="tool_repair_pdf_name">Repair PDF</string>
     <string name="tool_repair_pdf_desc">Fix corrupted or damaged PDF files and recover content.</string>
     <string name="tool_ocr_pdf_name">OCR PDF</string>
@@ -302,7 +304,7 @@
     <string name="tool_pdf_to_excel_name">PDF to EXCEL</string>
     <string name="tool_pdf_to_excel_desc">Extract tables from PDF and convert them into Excel spreadsheets.</string>
     <string name="tool_pdf_to_pdfa_name">PDF to PDF/A</string>
-    <string name="tool_pdf_to_pdfa_desc">Convert PDF files into PDF/A format for long-term archival.</string>
+    <string name="tool_pdf_to_pdfa_desc">Prepare a PDF/A candidate for external validation.</string>
 
     <string name="tool_rotate_pdf_name">Rotate PDF</string>
     <string name="tool_rotate_pdf_desc">Rotate PDF pages by 90, 180, or 270 degrees.</string>
@@ -321,12 +323,12 @@
     <string name="tool_unlock_pdf_desc">Remove password protection and restrictions from a PDF.</string>
     <string name="tool_protect_pdf_name">Protect PDF</string>
     <string name="tool_protect_pdf_desc">Add password encryption and permissions to secure a PDF.</string>
-    <string name="tool_sign_pdf_name">Sign PDF</string>
-    <string name="tool_sign_pdf_desc">Add digital or handwritten signatures to a PDF document.</string>
+    <string name="tool_sign_pdf_name">Add Signature Image</string>
+    <string name="tool_sign_pdf_desc">Place a drawn or imported signature on a PDF.</string>
     <string name="tool_redact_pdf_name">Redact PDF</string>
     <string name="tool_redact_pdf_desc">Permanently remove sensitive information from a PDF.</string>
-    <string name="tool_compare_pdf_name">Compare PDF</string>
-    <string name="tool_compare_pdf_desc">Highlight differences between two PDF documents side by side.</string>
+    <string name="tool_compare_pdf_name">Compare PDFs</string>
+    <string name="tool_compare_pdf_desc">Review two PDFs locally with clear document pairing and text-difference highlighting.</string>
 
     <!-- Merge Tool -->
     <string name="tool_merge_add_files">Add PDF Files</string>
@@ -354,7 +356,7 @@
     <string name="tool_remove_selected_subtitle">%1$d pages selected for removal</string>
 
     <!-- PDF/A Tool -->
-    <string name="tool_pdfa_convert_action">Convert to PDF/A</string>
+    <string name="tool_pdfa_convert_action">Export PDF/A Candidate</string>
 
     <!-- Scanner / Scan Flow -->
     <string name="scan_scanner_unavailable">Document scanner is not available on this device</string>
@@ -430,14 +432,24 @@
     <string name="tool_pdf_to_ppt_format_otp_desc">Open Document Presentation format</string>
     <string name="tool_pdf_to_ppt_help_text">Conversion quality depends on the structure of the original PDF</string>
 
+    <!-- PDF to Markdown Tool -->
+    <string name="tool_pdf_to_markdown_name">PDF to MARKDOWN</string>
+    <string name="tool_pdf_to_markdown_desc">Convert PDF files into clean, readable Markdown documents offline.</string>
+    <string name="tool_pdf_to_markdown_settings">Conversion Settings</string>
+    <string name="tool_pdf_to_markdown_ocr">OCR for Scanned Pages</string>
+    <string name="tool_pdf_to_markdown_ocr_desc">Use OCR to extract text from scanned or image-based pages</string>
+    <string name="tool_pdf_to_markdown_page_borders">Include Page Boundaries</string>
+    <string name="tool_pdf_to_markdown_page_borders_desc">Add Markdown dividers and page number indicators</string>
+    <string name="tool_pdf_to_markdown_help_text">This tool converts your PDF document into Markdown offline using layout heuristics to reconstruct headings, list elements, and data tables.</string>
+
     <!-- PDF/A Conformance Descriptions -->
     <string name="tool_pdfa_1b_desc">Basic visual preservation, widest compatibility</string>
     <string name="tool_pdfa_2b_desc">Recommended — supports transparency and layers</string>
     <string name="tool_pdfa_3b_label">PDF/A-3b</string>
     <string name="tool_pdfa_3b_desc">Allows embedded files and attachments</string>
     <string name="tool_pdfa_compliance_controls">Compliance Controls</string>
-    <string name="tool_pdfa_embed_fonts">Embed Fonts</string>
-    <string name="tool_pdfa_embed_fonts_desc">Embed all fonts for guaranteed rendering</string>
+    <string name="tool_pdfa_embed_fonts">Require Embedded Fonts</string>
+    <string name="tool_pdfa_embed_fonts_desc">Check page fonts before export. Embed missing fonts in the source application.</string>
     <string name="tool_pdfa_remove_transparencies">Remove Transparencies</string>
     <string name="tool_pdfa_remove_transparencies_desc">Flatten transparent objects for PDF/A-1b compatibility</string>
     <string name="tool_pdfa_convert_srgb">Standardize Colors (sRGB)</string>
@@ -450,7 +462,7 @@
     <string name="tool_pdfa_subject_label">Subject</string>
     <string name="tool_pdfa_subject_placeholder">Document subject</string>
     <string name="tool_pdfa_guidance_title">About PDF/A</string>
-    <string name="tool_pdfa_guidance_text">PDF/A is an ISO-standardized version of PDF designed for long-term digital preservation of electronic documents.</string>
+    <string name="tool_pdfa_guidance_text">The app prepares a candidate file. Run a PDF/A validator before using the file for archival or submission.</string>
     <string name="settings_cache_clear_success">Cache cleared successfully</string>
     <string name="settings_cache_clear_error">Failed to clear cache: %1$s</string>
     <string name="undo">Undo</string>

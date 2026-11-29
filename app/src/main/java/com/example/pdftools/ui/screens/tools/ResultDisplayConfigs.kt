@@ -186,7 +186,10 @@ fun CompareResultDisplayConfig(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
-            viewModel.compareConfig.value = config.copy(fileBUri = uri)
+            viewModel.compareConfig.value = config.copy(
+                fileBUri = uri,
+                diffLines = emptyList()
+            )
         }
     }
     val primaryPickerLauncher = rememberLauncherForActivityResult(
@@ -194,6 +197,7 @@ fun CompareResultDisplayConfig(
     ) { uri ->
         if (uri != null) {
             viewModel.updateSelectedFiles(listOf(uri))
+            viewModel.compareConfig.value = config.copy(diffLines = emptyList())
         }
     }
 
@@ -217,13 +221,13 @@ fun CompareResultDisplayConfig(
             ) {
                 Column {
                     Text(
-                        text = stringResource(R.string.tool_compare_side_by_side),
+                        text = "Comparison Results",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = stringResource(R.string.tool_compare_lcs_help),
+                        text = "Local text diff of the extracted PDF content.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -311,9 +315,6 @@ fun CompareResultDisplayConfig(
         }
     } else {
         val primaryFile = selectedFiles.firstOrNull()
-        val surface = MaterialTheme.colorScheme.surfaceContainer
-        val elevatedSurface = MaterialTheme.colorScheme.surfaceContainerHigh
-        val outline = MaterialTheme.colorScheme.outlineVariant
         val primaryText = MaterialTheme.colorScheme.onSurface
         val secondaryText = MaterialTheme.colorScheme.onSurfaceVariant
 
@@ -331,7 +332,7 @@ fun CompareResultDisplayConfig(
                     color = primaryText
                 )
                 Text(
-                    text = "Select two PDFs and tune how changes should be detected.",
+                    text = "Select two PDFs and run a local text comparison.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = secondaryText
                 )
@@ -359,103 +360,6 @@ fun CompareResultDisplayConfig(
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(8.dp),
-                colors = CardDefaults.cardColors(containerColor = surface),
-                border = androidx.compose.foundation.BorderStroke(1.dp, outline)
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    Text(
-                        text = "Comparison Mode",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = primaryText
-                    )
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(elevatedSurface, RoundedCornerShape(8.dp))
-                            .padding(4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        val modes = listOf(
-                            "side_by_side" to "Side-by-Side",
-                            "highlight_differences" to "Highlight Differences"
-                        )
-                        modes.forEach { (mode, label) ->
-                            val selected = config.comparisonMode == mode
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(44.dp)
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(
-                                        if (selected) accentColor.copy(alpha = 0.15f) else Color.Transparent
-                                    )
-                                    .clickable {
-                                        viewModel.compareConfig.value = config.copy(comparisonMode = mode)
-                                    },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = label,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (selected) accentColor else secondaryText,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(8.dp),
-                colors = CardDefaults.cardColors(containerColor = surface),
-                border = androidx.compose.foundation.BorderStroke(1.dp, outline)
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
-                ) {
-                    Text(
-                        text = "Precision Controls",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = primaryText
-                    )
-
-                    CompareToggleRow(
-                        title = "Text Comparison",
-                        description = "Detect inserted, removed, and changed phrasing.",
-                        checked = config.compareText,
-                        accentColor = accentColor,
-                        onCheckedChange = {
-                            viewModel.compareConfig.value = config.copy(compareText = it)
-                        }
-                    )
-
-                    HorizontalDivider(color = outline)
-
-                    CompareToggleRow(
-                        title = "Visual Comparison",
-                        description = "Track layout, spacing, and font-level changes.",
-                        checked = config.compareVisual,
-                        accentColor = accentColor,
-                        onCheckedChange = {
-                            viewModel.compareConfig.value = config.copy(compareVisual = it)
-                        }
-                    )
-                }
-            }
-
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(8.dp),
                 colors = CardDefaults.cardColors(containerColor = accentColor.copy(alpha = 0.10f)),
                 border = androidx.compose.foundation.BorderStroke(1.dp, accentColor.copy(alpha = 0.25f))
             ) {
@@ -471,7 +375,7 @@ fun CompareResultDisplayConfig(
                         modifier = Modifier.size(20.dp)
                     )
                     Text(
-                        text = "Use Document A as the baseline. Run comparison after both selectors show a PDF.",
+                        text = "This flow compares extracted text and highlights added and deleted lines. Layout-only visual changes are not included here.",
                         style = MaterialTheme.typography.bodySmall,
                         color = secondaryText
                     )

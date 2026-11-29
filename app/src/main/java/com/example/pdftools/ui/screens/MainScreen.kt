@@ -217,6 +217,7 @@ fun MainScreen(
                     AppTab.HOME -> HomeScreen(
                         onToolClick = onToolClick,
                         onViewAllClick = { viewModel.selectTab(AppTab.FILES) },
+                        onBrowseTools = { viewModel.selectTab(AppTab.TOOLS) },
                         onSettingsClick = { viewModel.selectTab(AppTab.SETTINGS) },
                         modifier = tabModifier
                     )

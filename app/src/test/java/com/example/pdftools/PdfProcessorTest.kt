@@ -10,6 +10,7 @@ import com.example.pdftools.data.processors.ConvertProcessor
 import com.example.pdftools.data.processors.EditProcessor
 import com.example.pdftools.data.processors.SecurityProcessor
 import com.example.pdftools.data.FormFieldInfo
+import com.example.pdftools.data.FormFieldPlacement
 import com.example.pdftools.data.TextAnnotation
 import com.example.pdftools.data.ImageAnnotation
 import org.junit.Assert.assertEquals
@@ -46,7 +47,10 @@ class PdfProcessorTest {
         val optimize = OptimizeProcessor()
         val convert = ConvertProcessor()
         val edit = EditProcessor()
-        val security = SecurityProcessor()
+        val security = SecurityProcessor { _, _, _ ->
+            // The platform PDF renderer is exercised on device. These tests inspect the saved PDF.
+            android.graphics.Bitmap.createBitmap(612, 792, android.graphics.Bitmap.Config.ARGB_8888)
+        }
         pdfProcessor = PdfProcessor(organize, optimize, convert, edit, security)
     }
 
@@ -523,7 +527,26 @@ class PdfProcessorTest {
         val dummyPdfFile = File(tempDir, "dummy_pdfa_${System.currentTimeMillis()}.pdf")
         
         com.tom_roush.pdfbox.pdmodel.PDDocument().use { doc ->
-            doc.addPage(com.tom_roush.pdfbox.pdmodel.PDPage())
+            val page = com.tom_roush.pdfbox.pdmodel.PDPage().apply {
+                annotations = listOf(
+                    com.tom_roush.pdfbox.pdmodel.interactive.annotation.PDAnnotationLink().apply {
+                        action = com.tom_roush.pdfbox.pdmodel.interactive.action.PDActionURI().apply {
+                            uri = "https://example.com/"
+                        }
+                    },
+                    com.tom_roush.pdfbox.pdmodel.interactive.annotation.PDAnnotationLink().apply {
+                        isHidden = true
+                    }
+                )
+            }
+            doc.addPage(page)
+            doc.document.version = 1.7f
+            doc.document.setIsXRefStream(true)
+            context.resources.openRawResource(R.raw.srgb).use { profile ->
+                val previousIntent = com.tom_roush.pdfbox.pdmodel.graphics.color.PDOutputIntent(doc, profile)
+                previousIntent.outputConditionIdentifier = "Previous sRGB profile"
+                doc.documentCatalog.addOutputIntent(previousIntent)
+            }
             doc.save(dummyPdfFile)
         }
 
@@ -536,6 +559,15 @@ class PdfProcessorTest {
 
             com.tom_roush.pdfbox.pdmodel.PDDocument.load(pdfaFile).use { doc ->
                 assertEquals(1, doc.numberOfPages)
+                assertEquals(1.4f, doc.version, 0f)
+                assertFalse(doc.document.isXRefStream)
+                val annotations = doc.getPage(0).annotations
+                val visibleLink = annotations[0] as com.tom_roush.pdfbox.pdmodel.interactive.annotation.PDAnnotationLink
+                val action = visibleLink.action as com.tom_roush.pdfbox.pdmodel.interactive.action.PDActionURI
+                assertEquals("https://example.com/", action.uri)
+                assertTrue(visibleLink.isPrinted)
+                assertTrue(annotations[1].isHidden)
+                assertFalse(annotations[1].isPrinted)
                 val catalog = doc.documentCatalog
                 
                 // Assert that Output Intent is set
@@ -759,20 +791,34 @@ class PdfProcessorTest {
         
         try {
             com.tom_roush.pdfbox.pdmodel.PDDocument().use { doc ->
-                doc.addPage(com.tom_roush.pdfbox.pdmodel.PDPage())
+                val page = com.tom_roush.pdfbox.pdmodel.PDPage()
+                doc.addPage(page)
+                com.tom_roush.pdfbox.pdmodel.PDPageContentStream(doc, page).use { content ->
+                    content.beginText()
+                    content.setFont(com.tom_roush.pdfbox.pdmodel.font.PDType1Font.HELVETICA, 12f)
+                    content.newLineAtOffset(50f, 650f)
+                    content.showText("CONFIDENTIAL RECORD")
+                    content.endText()
+                }
                 doc.save(dummyPdfFile)
             }
             
             val dummyUri = Uri.fromFile(dummyPdfFile)
+            val failure = runCatching {
+                pdfProcessor.redactPdf(context, dummyUri, 0, 50f, 50f, 200f, 100f, "NO MATCH")
+            }.exceptionOrNull()
+            assertTrue(failure is IllegalArgumentException)
+            assertEquals("The text was not found on page 1.", failure?.message)
+
             val redactedUri = pdfProcessor.redactPdf(
                 context = context,
                 uri = dummyUri,
                 pageIndex = 0,
                 x = 50f,
                 y = 50f,
-                width = 200f,
-                height = 100f,
-                textToRedact = "CONFIDENTIAL"
+                width = 0f,
+                height = 0f,
+                textToRedact = "CONFIDENTIAL RECORD"
             )
             
             val redactedFile = File(redactedUri.path ?: "")
@@ -789,6 +835,67 @@ class PdfProcessorTest {
             redactedFile.delete()
         } finally {
             dummyPdfFile.delete()
+        }
+    }
+
+    @Test
+    fun buildsInteractiveFieldsOnPlainPdf() = kotlinx.coroutines.test.runTest {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val input = File.createTempFile("plain_form_", ".pdf", context.cacheDir)
+        try {
+            PDDocument().use { doc ->
+                doc.addPage(com.tom_roush.pdfbox.pdmodel.PDPage())
+                doc.save(input)
+            }
+            val fields = listOf(
+                FormFieldPlacement(
+                    FormFieldInfo("Name", "text", "Taylor"),
+                    0.1f, 0.2f, 0.3f, 0.05f, true, "solid"
+                ),
+                FormFieldPlacement(
+                    FormFieldInfo("Agree", "checkbox", "true"),
+                    0.1f, 0.4f, 0.05f, 0.05f, false, "solid"
+                )
+            )
+            val output = File(checkNotNull(pdfProcessor.buildPdfForm(context, Uri.fromFile(input), fields).path))
+            try {
+                PDDocument.load(output).use { doc ->
+                    val form = doc.documentCatalog.acroForm
+                    assertEquals("Taylor", form.getField("Name").valueAsString)
+                    assertEquals("Yes", form.getField("Agree").valueAsString)
+                    assertTrue(form.getField("Name").isRequired)
+                    assertEquals(2, doc.getPage(0).annotations.size)
+                }
+            } finally {
+                output.delete()
+            }
+        } finally {
+            input.delete()
+        }
+    }
+
+    @Test
+    fun visualComparisonFindsPageChangesWithoutText() = kotlinx.coroutines.test.runTest {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val first = File.createTempFile("visual_first_", ".pdf", context.cacheDir)
+        val second = File.createTempFile("visual_second_", ".pdf", context.cacheDir)
+        try {
+            PDDocument().use { doc ->
+                doc.addPage(com.tom_roush.pdfbox.pdmodel.PDPage())
+                doc.save(first)
+            }
+            PDDocument().use { doc ->
+                doc.addPage(com.tom_roush.pdfbox.pdmodel.PDPage())
+                doc.addPage(com.tom_roush.pdfbox.pdmodel.PDPage())
+                doc.save(second)
+            }
+            assertEquals(listOf(2), pdfProcessor.findVisualDifferences(context, Uri.fromFile(first), Uri.fromFile(second)))
+            assertTrue(runCatching {
+                pdfProcessor.comparePdf(context, Uri.fromFile(first), Uri.fromFile(second))
+            }.exceptionOrNull() is IllegalArgumentException)
+        } finally {
+            first.delete()
+            second.delete()
         }
     }
 
@@ -1405,9 +1512,13 @@ class PdfProcessorTest {
                     content.beginText()
                     content.setFont(com.tom_roush.pdfbox.pdmodel.font.PDType1Font.HELVETICA, 12f)
                     content.newLineAtOffset(100f, 700f)
-                    content.showText("Header 1  Header 2")
-                    content.newLineAtOffset(0f, -15f)
-                    content.showText("Val 1  123.45")
+                    content.showText("Header 1")
+                    content.newLineAtOffset(140f, 0f)
+                    content.showText("Header 2")
+                    content.newLineAtOffset(-140f, -15f)
+                    content.showText("Val 1")
+                    content.newLineAtOffset(140f, 0f)
+                    content.showText("00123")
                     content.endText()
                 }
                 doc.save(dummyPdfFile)
@@ -1420,6 +1531,14 @@ class PdfProcessorTest {
             val file = File(outputUri.path ?: "")
             assertTrue(file.exists())
             assertTrue(file.name.endsWith(".xlsx"))
+            file.inputStream().use { input ->
+                XSSFWorkbook(input).use { workbook ->
+                    val sheet = workbook.getSheetAt(0)
+                    assertEquals("Header 1", sheet.getRow(0).getCell(0).stringCellValue)
+                    assertEquals("Header 2", sheet.getRow(0).getCell(1).stringCellValue)
+                    assertEquals("00123", sheet.getRow(1).getCell(1).stringCellValue)
+                }
+            }
             file.delete()
         } finally {
             dummyPdfFile.delete()
@@ -1528,11 +1647,137 @@ class PdfProcessorTest {
             val resultText = pdfProcessor.ocrPdf(context, dummyUri)
             
             // Verify it didn't crash and returned the expected OCR result
-            assertTrue(resultText.contains("Offline Text Recognition Fallback Result") || resultText.contains("No text could be recognized"))
+            assertTrue(resultText.contains("[Page 1:") || resultText.contains("No text could be recognized"))
         } finally {
             dummyPdfFile.delete()
         }
     }
-}
 
+    @Test
+    fun testConvertPdfToMarkdown_defaultOptions() = kotlinx.coroutines.test.runTest {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val tempDir = context.cacheDir
+        val dummyPdfFile = File(tempDir, "dummy_md_${System.currentTimeMillis()}.pdf")
+
+        try {
+            com.tom_roush.pdfbox.pdmodel.PDDocument().use { doc ->
+                val page = com.tom_roush.pdfbox.pdmodel.PDPage()
+                doc.addPage(page)
+                com.tom_roush.pdfbox.pdmodel.PDPageContentStream(doc, page).use { content ->
+                    content.beginText()
+                    content.setFont(com.tom_roush.pdfbox.pdmodel.font.PDType1Font.HELVETICA_BOLD, 18f)
+                    content.newLineAtOffset(72f, 700f)
+                    content.showText("INTRODUCTION")
+                    content.endText()
+                    content.beginText()
+                    content.setFont(com.tom_roush.pdfbox.pdmodel.font.PDType1Font.HELVETICA, 12f)
+                    content.newLineAtOffset(72f, 670f)
+                    content.showText("This is a paragraph of body text for testing markdown conversion.")
+                    content.endText()
+                }
+                doc.save(dummyPdfFile)
+            }
+
+            val dummyUri = Uri.fromFile(dummyPdfFile)
+
+            val mdUri = pdfProcessor.convertPdfToMarkdown(
+                context = context,
+                uri = dummyUri,
+                runOcr = false,
+                includePageBorders = true
+            )
+
+            val mdFile = File(mdUri.path ?: "")
+            assertTrue("Output markdown file should exist", mdFile.exists())
+            assertTrue("Output should have .md extension", mdFile.name.endsWith(".md"))
+
+            val mdContent = mdFile.readText()
+            assertTrue("Content should contain page comment", mdContent.contains("<!-- Page 1 -->"))
+            assertTrue("Content should contain extracted text", mdContent.contains("INTRODUCTION") || mdContent.contains("body text"))
+
+            mdFile.delete()
+        } finally {
+            dummyPdfFile.delete()
+        }
+    }
+
+    @Test
+    fun testConvertPdfToMarkdown_noBorders() = kotlinx.coroutines.test.runTest {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val tempDir = context.cacheDir
+        val dummyPdfFile = File(tempDir, "dummy_md_nb_${System.currentTimeMillis()}.pdf")
+
+        try {
+            com.tom_roush.pdfbox.pdmodel.PDDocument().use { doc ->
+                for (i in 1..2) {
+                    val page = com.tom_roush.pdfbox.pdmodel.PDPage()
+                    doc.addPage(page)
+                    com.tom_roush.pdfbox.pdmodel.PDPageContentStream(doc, page).use { content ->
+                        content.beginText()
+                        content.setFont(com.tom_roush.pdfbox.pdmodel.font.PDType1Font.HELVETICA, 12f)
+                        content.newLineAtOffset(72f, 700f)
+                        content.showText("Page $i content for testing.")
+                        content.endText()
+                    }
+                }
+                doc.save(dummyPdfFile)
+            }
+
+            val dummyUri = Uri.fromFile(dummyPdfFile)
+
+            val mdUri = pdfProcessor.convertPdfToMarkdown(
+                context = context,
+                uri = dummyUri,
+                runOcr = false,
+                includePageBorders = false
+            )
+
+            val mdFile = File(mdUri.path ?: "")
+            assertTrue("Output markdown file should exist", mdFile.exists())
+
+            val mdContent = mdFile.readText()
+            assertFalse("Content should NOT contain page comments when borders disabled", mdContent.contains("<!-- Page"))
+            assertFalse("Content should NOT contain horizontal rules when borders disabled", mdContent.contains("---"))
+
+            mdFile.delete()
+        } finally {
+            dummyPdfFile.delete()
+        }
+    }
+
+    @Test
+    fun testReduceImageSize_basicReduction() = kotlinx.coroutines.test.runTest {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val tempDir = context.cacheDir
+        val imgFile = File(tempDir, "reduce_test_${System.currentTimeMillis()}.jpg")
+
+        try {
+            val bmp = Bitmap.createBitmap(200, 200, Bitmap.Config.ARGB_8888)
+            imgFile.outputStream().use { out ->
+                bmp.compress(Bitmap.CompressFormat.JPEG, 100, out)
+            }
+            bmp.recycle()
+
+            val initialSize = imgFile.length()
+            val uris = listOf(Uri.fromFile(imgFile))
+
+            val results = pdfProcessor.reduceImageSize(
+                context = context,
+                uris = uris,
+                quality = 40,
+                resizeScale = 0.5f,
+                outputFormat = "jpg"
+            )
+
+            assertEquals(1, results.size)
+            val reducedFile = File(results.first().path ?: "")
+            assertTrue("Reduced file should exist", reducedFile.exists())
+            assertTrue("Reduced file should be smaller than uncompressed", reducedFile.length() <= initialSize)
+
+            reducedFile.delete()
+        } finally {
+            imgFile.delete()
+        }
+    }
+}
 

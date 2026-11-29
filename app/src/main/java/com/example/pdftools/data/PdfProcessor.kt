@@ -106,6 +106,18 @@ class PdfProcessor @Inject constructor(
         context, uri, conformanceLevel, embedFonts, removeTransparencies, convertSrgb, title, author, subject
     )
 
+    suspend fun reduceImageSize(
+        context: Context,
+        uris: List<Uri>,
+        quality: Int = 70,
+        targetSizeKb: Int? = null,
+        resizeScale: Float = 1.0f,
+        outputFormat: String = "original",
+        onProgress: ((Float) -> Unit)? = null
+    ): List<Uri> = optimizeProcessor.reduceImageSize(
+        context, uris, quality, targetSizeKb, resizeScale, outputFormat, onProgress
+    )
+
     // ===== Convert Operations (ConvertProcessor) =====
 
     suspend fun convertImagesToPdf(
@@ -209,6 +221,15 @@ class PdfProcessor @Inject constructor(
     suspend fun convertPdfToExcel(context: Context, uri: Uri): Uri =
         convertProcessor.convertPdfToExcel(context, uri)
 
+    suspend fun convertPdfToMarkdown(
+        context: Context,
+        uri: Uri,
+        runOcr: Boolean = true,
+        ocrLanguage: String = "latin",
+        includePageBorders: Boolean = true
+    ): Uri =
+        convertProcessor.convertPdfToMarkdown(context, uri, runOcr, ocrLanguage, includePageBorders)
+
     // ===== Edit Operations (EditProcessor) =====
 
     suspend fun addWatermark(
@@ -245,11 +266,18 @@ class PdfProcessor @Inject constructor(
     suspend fun fillPdfFields(context: Context, uri: Uri, fieldValues: Map<String, String>): Uri =
         editProcessor.fillPdfFields(context, uri, fieldValues)
 
+    suspend fun buildPdfForm(context: Context, uri: Uri, fields: List<FormFieldPlacement>): Uri =
+        editProcessor.buildPdfForm(context, uri, fields)
+
     suspend fun ocrPdf(context: Context, uri: Uri): String =
         editProcessor.ocrPdf(context, uri)
 
-    suspend fun comparePdf(context: Context, uriA: Uri, uriB: Uri): List<DiffLine> =
-        editProcessor.comparePdf(context, uriA, uriB)
+    suspend fun comparePdf(
+        context: Context, uriA: Uri, uriB: Uri, allowEmptyText: Boolean = false
+    ): List<DiffLine> = editProcessor.comparePdf(context, uriA, uriB, allowEmptyText)
+
+    suspend fun findVisualDifferences(context: Context, uriA: Uri, uriB: Uri): List<Int> =
+        editProcessor.findVisualDifferences(context, uriA, uriB)
 
     // ===== Security Operations (SecurityProcessor) =====
 
@@ -284,6 +312,16 @@ data class FormFieldInfo(
     val type: String, // "text", "checkbox", "choice", "signature", "other"
     val value: String,
     val options: List<String> = emptyList()
+)
+
+data class FormFieldPlacement(
+    val field: FormFieldInfo,
+    val x: Float,
+    val y: Float,
+    val width: Float,
+    val height: Float,
+    val required: Boolean,
+    val borderStyle: String
 )
 
 enum class DiffType { ADDED, DELETED, EQUAL }

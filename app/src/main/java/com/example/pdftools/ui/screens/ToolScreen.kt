@@ -36,6 +36,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material3.Button
@@ -60,6 +61,7 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.ArrowDropUp
 import androidx.compose.material.icons.filled.DocumentScanner
+import androidx.compose.material.icons.filled.HorizontalRule
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.CircularProgressIndicator
@@ -143,6 +145,9 @@ import com.example.pdftools.ui.screens.tools.WatermarkSurgicalScreen
 import com.example.pdftools.ui.screens.tools.PageNumbersSurgicalScreen
 import com.example.pdftools.ui.screens.tools.PdfToImageToolConfig
 import com.example.pdftools.ui.screens.tools.PdfToPptToolConfig
+import com.example.pdftools.ui.screens.tools.PdfToMarkdownToolConfig
+import com.example.pdftools.ui.screens.tools.ReduceImageSizeSurgicalScreen
+import com.example.pdftools.ui.screens.tools.ReduceImageSizeToolConfig
 
 import com.example.pdftools.ui.viewmodels.ToolUiState
 import com.example.pdftools.ui.viewmodels.ToolViewModel
@@ -186,6 +191,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CallSplit
 import com.example.pdftools.ui.components.DragHandleIndicator
@@ -233,6 +239,7 @@ fun ToolScreen(
     val pageRangeConfig by viewModel.pageRangeConfig.collectAsState()
     val pdfToImageConfig by viewModel.pdfToImageConfig.collectAsState()
     val pdfToPptConfig by viewModel.pdfToPptConfig.collectAsState()
+    val compareConfig by viewModel.compareConfig.collectAsState()
     val favorites by viewModel.favorites.collectAsState()
     var showDestructiveConfirmation by rememberSaveable(tool.id) { mutableStateOf(false) }
     var showCancelConfirmation by remember { mutableStateOf(false) }
@@ -251,6 +258,7 @@ fun ToolScreen(
     }
 
     LaunchedEffect(uiState) {
+        if (tool.id == "compress_pdf" || tool.id == "merge_pdf") return@LaunchedEffect
         when (uiState) {
             is ToolUiState.Error -> {
                 Toast.makeText(context, "Failed: ${(uiState as ToolUiState.Error).message}", Toast.LENGTH_LONG).show()
@@ -272,7 +280,11 @@ fun ToolScreen(
                 try {
                     context.contentResolver.openInputStream(uris.first())?.use { input ->
                         val content = input.bufferedReader().readText()
-                        viewModel.htmlConfig.value = viewModel.htmlConfig.value.copy(htmlContent = content)
+                        val currentConfig = viewModel.htmlConfig.value
+                        viewModel.htmlConfig.value = currentConfig.copy(
+                            inputType = "html",
+                            htmlContent = content
+                        )
                     }
                 } catch (e: Exception) {
                     e.printStackTrace()
@@ -285,6 +297,13 @@ fun ToolScreen(
     val isProcessing = uiState is ToolUiState.Processing
     val processingState = uiState as? ToolUiState.Processing
     val requiresConfirmation = tool.id in setOf("remove_pages", "redact_pdf", "crop_pdf")
+    val hasToolInput = selectedFiles.isNotEmpty() || (tool.id == "html_to_pdf" && htmlConfig.hasInput)
+    val isActionReady = when (tool.id) {
+        "compare_pdf" -> selectedFiles.isNotEmpty() && compareConfig.fileBUri != null
+        "html_to_pdf" -> htmlConfig.hasInput
+        else -> selectedFiles.isNotEmpty()
+    }
+    val showActionButton = hasToolInput && !isComplete
 
     androidx.activity.compose.BackHandler(enabled = isProcessing) {
         showCancelConfirmation = true
@@ -442,8 +461,21 @@ fun ToolScreen(
                 accentColor = accentColor,
                 containerColor = containerColor
             )
-        } else if (tool.id == "compress_pdf" && selectedFiles.isNotEmpty()) {
+        } else if (tool.id == "compress_pdf") {
             CompressPdfSurgicalScreen(
+                tool = tool,
+                viewModel = viewModel,
+                selectedFiles = selectedFiles,
+                isProcessing = isProcessing,
+                isComplete = isComplete,
+                outputUris = outputUris,
+                progress = progress,
+                innerPadding = innerPadding,
+                accentColor = accentColor,
+                errorMessage = (uiState as? ToolUiState.Error)?.message
+            )
+        } else if (tool.id == "reduce_image_size" && selectedFiles.isNotEmpty()) {
+            ReduceImageSizeSurgicalScreen(
                 tool = tool,
                 viewModel = viewModel,
                 selectedFiles = selectedFiles,
@@ -470,6 +502,19 @@ fun ToolScreen(
             )
         } else if (tool.id == "ocr_pdf" && selectedFiles.isNotEmpty()) {
             OcrPdfSurgicalScreen(
+                tool = tool,
+                viewModel = viewModel,
+                selectedFiles = selectedFiles,
+                isProcessing = isProcessing,
+                isComplete = isComplete,
+                outputUris = outputUris,
+                progress = progress,
+                innerPadding = innerPadding,
+                accentColor = accentColor,
+                containerColor = containerColor
+            )
+        } else if (tool.id == "compare_pdf") {
+            ComparePdfSurgicalScreen(
                 tool = tool,
                 viewModel = viewModel,
                 selectedFiles = selectedFiles,
@@ -526,6 +571,19 @@ fun ToolScreen(
                 viewModel = viewModel,
                 selectedFiles = selectedFiles,
                 pageCount = pageCount,
+                isProcessing = isProcessing,
+                isComplete = isComplete,
+                outputUris = outputUris,
+                progress = progress,
+                innerPadding = innerPadding,
+                accentColor = accentColor,
+                containerColor = containerColor
+            )
+        } else if (tool.id == "pdf_to_markdown" && selectedFiles.isNotEmpty()) {
+            PdfToMarkdownSurgicalScreen(
+                tool = tool,
+                viewModel = viewModel,
+                selectedFiles = selectedFiles,
                 isProcessing = isProcessing,
                 isComplete = isComplete,
                 outputUris = outputUris,
@@ -611,7 +669,7 @@ fun ToolScreen(
                 progress = progress,
                 innerPadding = innerPadding,
                 accentColor = accentColor,
-                containerColor = containerColor
+                errorMessage = (uiState as? ToolUiState.Error)?.message
             )
         } else if (tool.id == "protect_pdf" && selectedFiles.isNotEmpty()) {
             ProtectPdfSurgicalScreen(
@@ -768,7 +826,7 @@ fun ToolScreen(
                                 accentColor = accentColor,
                                 onPickFiles = {
                                     val mimeTypes = when (tool.id) {
-                                        "jpg_to_pdf", "scan_to_pdf" -> arrayOf("image/jpeg", "image/png", "image/webp")
+                                        "reduce_image_size", "jpg_to_pdf", "scan_to_pdf" -> arrayOf("image/jpeg", "image/png", "image/webp")
                                         "html_to_pdf" -> arrayOf("text/html", "text/plain")
                                         "word_to_pdf" -> arrayOf("application/vnd.openxmlformats-officedocument.wordprocessingml.document", "application/msword")
                                         "ppt_to_pdf" -> arrayOf("application/vnd.openxmlformats-officedocument.presentationml.presentation", "application/vnd.ms-powerpoint")
@@ -799,7 +857,7 @@ fun ToolScreen(
                     }
 
                     // Config
-                    if (selectedFiles.isNotEmpty() || (tool.id == "html_to_pdf" && htmlConfig.htmlContent.isNotEmpty())) {
+                    if (hasToolInput || tool.id == "html_to_pdf") {
                         if (!isComplete) {
                             item {
                                 ToolConfigSection(tool = tool, viewModel = viewModel, accentColor = accentColor)
@@ -808,7 +866,6 @@ fun ToolScreen(
                     }
 
                     // Action button
-                    val showActionButton = (selectedFiles.isNotEmpty() || (tool.id == "html_to_pdf" && htmlConfig.htmlContent.isNotEmpty())) && !isComplete
                     if (showActionButton) {
                         item {
                             if (isProcessing) {
@@ -849,6 +906,7 @@ fun ToolScreen(
                                             viewModel.process(tool.id, context)
                                         }
                                     },
+                                    enabled = isActionReady,
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .height(56.dp),
@@ -990,7 +1048,7 @@ fun ToolScreen(
                                 accentColor = accentColor,
                                 onPickFiles = {
                                     val mimeTypes = when (tool.id) {
-                                        "jpg_to_pdf", "scan_to_pdf" -> arrayOf("image/jpeg", "image/png", "image/webp")
+                                        "reduce_image_size", "jpg_to_pdf", "scan_to_pdf" -> arrayOf("image/jpeg", "image/png", "image/webp")
                                         "html_to_pdf" -> arrayOf("text/html", "text/plain")
                                         "word_to_pdf" -> arrayOf("application/vnd.openxmlformats-officedocument.wordprocessingml.document", "application/msword")
                                         "ppt_to_pdf" -> arrayOf("application/vnd.openxmlformats-officedocument.presentationml.presentation", "application/vnd.ms-powerpoint")
@@ -1022,7 +1080,7 @@ fun ToolScreen(
                 }
 
                 // Tool-specific configurations
-                if (selectedFiles.isNotEmpty() || (tool.id == "html_to_pdf" && htmlConfig.htmlContent.isNotEmpty())) {
+                if (hasToolInput || tool.id == "html_to_pdf") {
                     if (!isComplete) {
                         item {
                             ToolConfigSection(tool = tool, viewModel = viewModel, accentColor = accentColor)
@@ -1038,7 +1096,6 @@ fun ToolScreen(
                 }
 
                 // Action button / Processing bar
-                val showActionButton = (selectedFiles.isNotEmpty() || (tool.id == "html_to_pdf" && htmlConfig.htmlContent.isNotEmpty())) && !isComplete
                 if (showActionButton) {
                     item {
                         Spacer(modifier = Modifier.height(4.dp))
@@ -1081,6 +1138,7 @@ fun ToolScreen(
                                         viewModel.process(tool.id, context)
                                     }
                                 },
+                                enabled = isActionReady,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(56.dp),
@@ -1217,6 +1275,7 @@ fun ToolConfigSection(tool: PdfTool, viewModel: ToolViewModel, accentColor: Colo
         "add_page_numbers" -> PageNumberToolConfig(viewModel, accentColor)
         "crop_pdf" -> CropToolConfig(viewModel, accentColor)
         "compress_pdf" -> CompressToolConfig(viewModel, accentColor)
+        "reduce_image_size" -> ReduceImageSizeToolConfig(viewModel, accentColor)
         "organize_pdf" -> OrganizeToolConfig(viewModel, accentColor)
         "pdf_to_pdfa" -> PdfaToolConfig(viewModel, accentColor)
         "sign_pdf" -> SignToolConfig(viewModel, accentColor)
@@ -1227,6 +1286,7 @@ fun ToolConfigSection(tool: PdfTool, viewModel: ToolViewModel, accentColor: Colo
         "html_to_pdf" -> HtmlToolConfig(viewModel, accentColor)
         "pdf_to_jpg" -> PdfToImageToolConfig(viewModel, accentColor)
         "pdf_to_ppt" -> PdfToPptToolConfig(viewModel, accentColor)
+        "pdf_to_markdown" -> PdfToMarkdownToolConfig(viewModel, accentColor)
 
         "ocr_pdf" -> OcrResultDisplayConfig(viewModel, accentColor)
         "compare_pdf" -> CompareResultDisplayConfig(viewModel, accentColor)
@@ -1618,7 +1678,7 @@ fun MergePdfSurgicalScreen(
     progress: Float?,
     innerPadding: PaddingValues,
     accentColor: Color,
-    containerColor: Color
+    errorMessage: String?
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -1628,7 +1688,21 @@ fun MergePdfSurgicalScreen(
         contract = ActivityResultContracts.OpenMultipleDocuments()
     ) { uris ->
         if (uris.isNotEmpty() && viewModel.currentToolId == tool.id) {
-            viewModel.addFiles(uris)
+            viewModel.updateSelectedFiles((selectedFiles + uris).distinct())
+        }
+    }
+
+    var replacing by rememberSaveable { mutableStateOf<Uri?>(null) }
+    val replacePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { replacement ->
+        val current = replacing
+        replacing = null
+        if (current in selectedFiles && replacement != null && viewModel.currentToolId == tool.id) {
+            if (replacement != current && replacement in selectedFiles) {
+                Toast.makeText(context, "This PDF is already in the merge list.", Toast.LENGTH_SHORT).show()
+            } else {
+                viewModel.updateSelectedFiles(selectedFiles.map { if (it == current) replacement else it })
+                viewModel.clearProcessingError()
+            }
         }
     }
 
@@ -1651,21 +1725,13 @@ fun MergePdfSurgicalScreen(
             .fillMaxSize()
             .padding(innerPadding)
     ) {
-        if (isComplete) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 20.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                SuccessCard(
-                    tool = tool,
-                    outputUris = outputUris,
-                    onClear = { viewModel.resetCurrentRun() },
-                    accentColor = accentColor,
-                    containerColor = containerColor
-                )
-            }
+        if (isComplete && outputUris.isNotEmpty()) {
+            PdfResultCard(
+                output = outputUris.first(),
+                onAnother = viewModel::resetCurrentRun,
+                loadPreview = { uri, index, width -> viewModel.renderPage(context, uri, index, width) },
+                modifier = Modifier.padding(horizontal = 20.dp)
+            )
         } else {
             Column(modifier = Modifier.fillMaxSize()) {
                 LazyColumn(
@@ -1675,6 +1741,7 @@ fun MergePdfSurgicalScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                     contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp)
                 ) {
+                    errorMessage?.let { message -> item { PdfToolError(message) } }
                     item {
                         val dashedBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
                         Box(
@@ -1695,7 +1762,7 @@ fun MergePdfSurgicalScreen(
                                     )
                                 }
                                 .clip(RoundedCornerShape(16.dp))
-                                .clickable { filePickerLauncher.launch(arrayOf("application/pdf")) }
+                                .clickable(enabled = !isProcessing) { filePickerLauncher.launch(arrayOf("application/pdf")) }
                                 .background(MaterialTheme.colorScheme.surfaceContainerHigh)
                                 .padding(vertical = 24.dp),
                             contentAlignment = Alignment.Center
@@ -1794,7 +1861,8 @@ fun MergePdfSurgicalScreen(
                                 DragHandleIndicator(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
                                     modifier = Modifier
-                                        .pointerInput(uri) {
+                                        .pointerInput(uri, selectedFiles, isProcessing) {
+                                            if (isProcessing) return@pointerInput
                                             detectDragGestures(
                                                 onDragCancel = { dragOffsetY = 0f },
                                                 onDragEnd = {
@@ -1820,21 +1888,12 @@ fun MergePdfSurgicalScreen(
 
                                 Spacer(modifier = Modifier.width(16.dp))
 
-                                Box(
-                                    modifier = Modifier
-                                        .size(44.dp)
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(accentColor.copy(alpha = 0.12f)),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.InsertDriveFile,
-                                        contentDescription = null,
-                                        tint = accentColor,
-                                        modifier = Modifier.size(24.dp)
-                                    )
-                                }
-
+                                PdfResultThumbnail(
+                                    uri = uri,
+                                    loadThumbnail = { file, page, width -> viewModel.renderPage(context, file, page, width) },
+                                    modifier = Modifier.size(42.dp, 52.dp),
+                                    compact = true
+                                )
                                 Spacer(modifier = Modifier.width(16.dp))
 
                                 Column(modifier = Modifier.weight(1f)) {
@@ -1848,14 +1907,27 @@ fun MergePdfSurgicalScreen(
                                     )
                                     Spacer(modifier = Modifier.height(2.dp))
                                     Text(
-                                        text = "$formattedSize  •  $pageString",
+                                        text = "$formattedSize  ΓÇó  $pageString",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
                                     )
                                 }
 
                                 IconButton(
-                                    onClick = { viewModel.removeFile(index) },
+                                    enabled = !isProcessing,
+                                    onClick = {
+                                        replacing = uri
+                                        replacePicker.launch(arrayOf("application/pdf"))
+                                    }
+                                ) {
+                                    Icon(Icons.Filled.Refresh, contentDescription = "Replace PDF")
+                                }
+                                IconButton(
+                                    enabled = !isProcessing,
+                                    onClick = {
+                                        viewModel.removeFile(index)
+                                        viewModel.clearProcessingError()
+                                    },
                                     modifier = Modifier.size(36.dp)
                                 ) {
                                     Icon(
@@ -1871,150 +1943,15 @@ fun MergePdfSurgicalScreen(
                 }
 
                 if (selectedFiles.isNotEmpty()) {
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        color = Color.Transparent,
-                        tonalElevation = 0.dp,
-                        shadowElevation = 0.dp
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 20.dp, vertical = 12.dp)
-                        ) {
-                            if (isProcessing) {
-                                Button(
-                                    onClick = { },
-                                    enabled = false,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(56.dp),
-                                    shape = RoundedCornerShape(28.dp),
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = accentColor.copy(alpha = 0.4f),
-                                        contentColor = Color.White.copy(alpha = 0.6f),
-                                        disabledContainerColor = accentColor.copy(alpha = 0.4f),
-                                        disabledContentColor = Color.White.copy(alpha = 0.6f)
-                                    )
-                                ) {
-                                    Row(
-                                        horizontalArrangement = Arrangement.Center,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.CallSplit,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(20.dp),
-                                            tint = Color.White.copy(alpha = 0.6f)
-                                        )
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Text(
-                                            text = "Merge Files",
-                                            style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = FontWeight.Bold,
-                                            color = Color.White.copy(alpha = 0.6f)
-                                        )
-                                    }
-                                }
-                            } else {
-                                Button(
-                                    onClick = { viewModel.process(tool.id, context) },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(56.dp),
-                                    shape = RoundedCornerShape(28.dp),
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = accentColor,
-                                        contentColor = Color.White
-                                    )
-                                ) {
-                                    Row(
-                                        horizontalArrangement = Arrangement.Center,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.CallSplit,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Text(
-                                            text = "Merge Files",
-                                            style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // --- CENTRAL MERGING DIALOG OVERLAY ---
-        if (isProcessing) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.35f))
-                    .clickable(enabled = false) {},
-                contentAlignment = Alignment.Center
-            ) {
-                Card(
-                    modifier = Modifier
-                        .width(280.dp),
-                    shape = RoundedCornerShape(28.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surface
-                    ),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 12.dp)
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 36.dp, horizontal = 28.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        // Circular spinner
-                        androidx.compose.material3.CircularProgressIndicator(
-                            modifier = Modifier.size(52.dp),
-                            color = accentColor,
-                            strokeWidth = 4.dp
-                        )
-
-                        Spacer(modifier = Modifier.height(24.dp))
-
-                        // Title
-                        Text(
-                            text = "Merging...",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-
-                        Spacer(modifier = Modifier.height(8.dp))
-
-                        // Subtitle
-                        Text(
-                            text = "Processing your document securely",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            textAlign = TextAlign.Center
-                        )
-
-                        Spacer(modifier = Modifier.height(24.dp))
-
-                        // Indeterminate linear progress bar with rounded ends
-                        androidx.compose.material3.LinearProgressIndicator(
-                            color = accentColor,
-                            trackColor = accentColor.copy(alpha = 0.15f),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(5.dp)
-                                .clip(RoundedCornerShape(3.dp))
-                        )
-                    }
+                    PdfToolAction(
+                        action = if (errorMessage == null) "Merge PDFs" else "Retry merge",
+                        processingLabel = "Merging PDFs…",
+                        isProcessing = isProcessing,
+                        progress = progress,
+                        onRun = { viewModel.process(tool.id, context) },
+                        onCancel = viewModel::cancelProcessing,
+                        modifier = Modifier.padding(horizontal = 20.dp)
+                    )
                 }
             }
         }
@@ -3500,507 +3437,118 @@ fun CompressPdfSurgicalScreen(
     progress: Float?,
     innerPadding: PaddingValues,
     accentColor: Color,
-    containerColor: Color
+    errorMessage: String?
 ) {
     val context = LocalContext.current
     val config by viewModel.compressConfig.collectAsState()
     val selectedFile = selectedFiles.firstOrNull()
-
-    val originalSize = remember(selectedFile) {
-        selectedFile?.let { getFileSize(context, it) } ?: 0L
-    }
-
-    val fileName = remember(selectedFile) {
-        selectedFile?.let { getFileNameFromUri(context, it) } ?: ""
-    }
-
-    val savingsFactor = when (config.tier) {
-        CompressTier.BASIC -> 0.10f
-        CompressTier.RECOMMENDED -> 0.40f
-        CompressTier.EXTREME -> 0.70f
-    }
-
-    val estimatedNewSize = (originalSize * (1f - savingsFactor)).toLong()
-    val savedSize = originalSize - estimatedNewSize
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(innerPadding)
-    ) {
-        if (isComplete) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 20.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                SuccessCard(
-                    tool = tool,
-                    outputUris = outputUris,
-                    onClear = { viewModel.resetCurrentRun() },
-                    accentColor = accentColor,
-                    containerColor = containerColor
-                )
-            }
-        } else {
-            Column(modifier = Modifier.fillMaxSize()) {
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(horizontal = 20.dp)
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
-                ) {
-                    Spacer(modifier = Modifier.height(4.dp))
-
-                    // --- 1. File Info Card ---
-                    selectedFile?.let {
-                        Card(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(16.dp),
-                            colors = CardDefaults.cardColors(
-                                containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f)
-                            ),
-                            border = BorderStroke(
-                                1.dp,
-                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
-                            )
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(16.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(16.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(56.dp)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(
-                                            Brush.verticalGradient(
-                                                colors = listOf(accentColor, accentColor.copy(alpha = 0.8f))
-                                            )
-                                        ),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.PictureAsPdf,
-                                        contentDescription = "PDF Icon",
-                                        tint = Color.White,
-                                        modifier = Modifier.size(28.dp)
-                                    )
-                                }
-
-                                Column(
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Text(
-                                        text = fileName,
-                                        style = MaterialTheme.typography.bodyLarge,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Spacer(modifier = Modifier.height(4.dp))
-                                    Row {
-                                        Text(
-                                            text = "Current Size: ",
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                        Text(
-                                            text = formatFileSize(originalSize),
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            fontWeight = FontWeight.Bold,
-                                            color = accentColor
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // --- 2. Compression Level Section ---
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            text = "COMPRESSION LEVEL",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            CompressTier.values().forEach { tier ->
-                                val isSelected = config.tier == tier
-                                val border = if (isSelected) {
-                                    BorderStroke(2.dp, accentColor)
-                                } else {
-                                    BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
-                                }
-                                val title = when (tier) {
-                                    CompressTier.BASIC -> "Basic"
-                                    CompressTier.RECOMMENDED -> "Recommended"
-                                    CompressTier.EXTREME -> "Extreme"
-                                }
-                                val desc = when (tier) {
-                                    CompressTier.BASIC -> "High quality, ~10% reduction"
-                                    CompressTier.RECOMMENDED -> "Good quality, ~40% reduction"
-                                    CompressTier.EXTREME -> "Low quality, ~70% reduction"
-                                }
-
-                                Card(
-                                    onClick = { viewModel.compressConfig.value = config.copy(tier = tier) },
-                                    modifier = Modifier.fillMaxWidth(),
-                                    shape = RoundedCornerShape(16.dp),
-                                    colors = CardDefaults.cardColors(
-                                        containerColor = if (isSelected) accentColor.copy(alpha = 0.08f) else MaterialTheme.colorScheme.surfaceContainerLow,
-                                        contentColor = MaterialTheme.colorScheme.onSurface
-                                    ),
-                                    border = border
-                                ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 16.dp, vertical = 18.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        Column(
-                                            modifier = Modifier.weight(1f),
-                                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                                        ) {
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                            ) {
-                                                Text(
-                                                    text = title,
-                                                    style = MaterialTheme.typography.titleMedium,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = MaterialTheme.colorScheme.onSurface
-                                                )
-
-                                                if (tier == CompressTier.RECOMMENDED) {
-                                                    Box(
-                                                        modifier = Modifier
-                                                            .clip(RoundedCornerShape(6.dp))
-                                                            .background(accentColor)
-                                                            .padding(horizontal = 8.dp, vertical = 2.dp)
-                                                    ) {
-                                                        Text(
-                                                            text = "BEST VALUE",
-                                                            style = MaterialTheme.typography.labelSmall,
-                                                            fontWeight = FontWeight.ExtraBold,
-                                                            color = Color.White
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                            Text(
-                                                text = desc,
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-
-                                        if (isSelected) {
-                                            Icon(
-                                                imageVector = Icons.Filled.CheckCircle,
-                                                contentDescription = "Selected",
-                                                tint = accentColor,
-                                                modifier = Modifier.size(24.dp)
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // --- 3. Estimated Result Card ---
-                    if (originalSize > 0L) {
-                        Card(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(20.dp),
-                            colors = CardDefaults.cardColors(
-                                containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f)
-                            ),
-                            border = BorderStroke(
-                                1.dp,
-                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)
-                            )
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(20.dp),
-                                verticalArrangement = Arrangement.spacedBy(16.dp)
-                            ) {
-                                Text(
-                                    text = "Estimated Result",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.Bottom,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Text(
-                                        text = formatFileSize(estimatedNewSize),
-                                        style = MaterialTheme.typography.headlineLarge,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        color = accentColor
-                                    )
-                                    Text(
-                                        text = formatFileSize(originalSize),
-                                        style = MaterialTheme.typography.titleMedium.copy(
-                                            textDecoration = TextDecoration.LineThrough
-                                        ),
-                                        fontWeight = FontWeight.Medium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                                        modifier = Modifier.padding(bottom = 6.dp)
-                                    )
-                                }
-
-                                Column(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(8.dp)
-                                            .clip(RoundedCornerShape(4.dp))
-                                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxHeight()
-                                                .fillMaxWidth(1f - savingsFactor)
-                                                .clip(RoundedCornerShape(4.dp))
-                                                .background(accentColor)
-                                        )
-                                    }
-                                }
-
-                                Text(
-                                    text = "Compression saves approximately ${formatFileSize(savedSize)} of storage.",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.Medium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(24.dp))
-                }
-
-                // --- Sticky Footer Action Button ---
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    color = Color.Transparent,
-                    tonalElevation = 0.dp,
-                    shadowElevation = 0.dp
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 20.dp, vertical = 12.dp)
-                    ) {
-                        if (isProcessing) {
-                            Button(
-                                onClick = { },
-                                enabled = false,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(56.dp),
-                                shape = RoundedCornerShape(28.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = accentColor.copy(alpha = 0.4f),
-                                    contentColor = Color.White.copy(alpha = 0.6f),
-                                    disabledContainerColor = accentColor.copy(alpha = 0.4f),
-                                    disabledContentColor = Color.White.copy(alpha = 0.6f)
-                                )
-                            ) {
-                                Row(
-                                    horizontalArrangement = Arrangement.Center,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    CompressIcon(
-                                        tint = Color.White.copy(alpha = 0.6f),
-                                        modifier = Modifier.size(24.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text(
-                                        text = "Compressing...",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color.White.copy(alpha = 0.6f)
-                                    )
-                                }
-                            }
-                        } else {
-                            Button(
-                                onClick = { viewModel.process(tool.id, context) },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(56.dp),
-                                shape = RoundedCornerShape(28.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = accentColor,
-                                    contentColor = Color.White
-                                )
-                            ) {
-                                Row(
-                                    horizontalArrangement = Arrangement.Center,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    CompressIcon(
-                                        tint = Color.White,
-                                        modifier = Modifier.size(24.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text(
-                                        text = "Compress PDF",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+    val pickPdf = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null && viewModel.currentToolId == tool.id) {
+            viewModel.updateSelectedFiles(listOf(uri))
+            viewModel.clearProcessingError()
         }
+    }
+    val size by androidx.compose.runtime.produceState(0L, selectedFile) {
+        value = 0L
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            selectedFile?.let { getFileSize(context, it) } ?: 0L
+        }
+    }
+    var showOptions by rememberSaveable { mutableStateOf(false) }
+    val output = outputUris.firstOrNull()
 
-        // --- Processing Dialog Overlay ---
-        if (isProcessing) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.35f))
-                    .clickable(enabled = false) {},
-                contentAlignment = Alignment.Center
+    Column(
+        Modifier.fillMaxSize().padding(innerPadding).padding(horizontal = 20.dp)
+    ) {
+        if (isComplete && output != null) {
+            PdfResultCard(
+                output = output,
+                onAnother = viewModel::resetCurrentRun,
+                loadPreview = { uri, index, width -> viewModel.renderPage(context, uri, index, width) },
+                originalBytes = size
+            )
+        } else if (selectedFile == null) {
+            FilePickerZone(
+                accentColor = accentColor,
+                onPickFiles = { pickPdf.launch(arrayOf("application/pdf")) }
+            )
+        } else {
+            Column(
+                Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                errorMessage?.let { PdfToolError(it) }
                 Card(
-                    modifier = Modifier.width(280.dp),
-                    shape = RoundedCornerShape(28.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surface
-                    ),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 12.dp)
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
                 ) {
                     Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 36.dp, horizontal = 28.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
+                        Modifier.fillMaxWidth().padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        androidx.compose.material3.CircularProgressIndicator(
-                            modifier = Modifier.size(52.dp),
-                            color = accentColor,
-                            strokeWidth = 4.dp
-                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            PdfResultThumbnail(
+                                uri = selectedFile,
+                                loadThumbnail = { uri, index, width -> viewModel.renderPage(context, uri, index, width) },
+                                modifier = Modifier.size(60.dp, 76.dp),
+                                compact = true
+                            )
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    getFileNameFromUri(context, selectedFile),
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    style = MaterialTheme.typography.titleSmall
+                                )
+                                if (size > 0L) Text(formatFileSize(size))
+                            }
+                        }
+                        TextButton(
+                            onClick = { pickPdf.launch(arrayOf("application/pdf")) },
+                            enabled = !isProcessing
+                        ) { Text("Replace PDF") }
+                    }
+                }
 
-                        Spacer(modifier = Modifier.height(24.dp))
-
-                        Text(
-                            text = "Compressing...",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-
-                        Spacer(modifier = Modifier.height(8.dp))
-
-                        Text(
-                            text = "Optimizing document size securely",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            textAlign = TextAlign.Center
-                        )
-
-                        Spacer(modifier = Modifier.height(24.dp))
-
-                        androidx.compose.material3.LinearProgressIndicator(
-                            color = accentColor,
-                            trackColor = accentColor.copy(alpha = 0.15f),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(5.dp)
-                                .clip(RoundedCornerShape(3.dp))
-                        )
+                TextButton(onClick = { showOptions = !showOptions }, enabled = !isProcessing) {
+                    Text(if (showOptions) "Hide compression options" else "Compression options")
+                }
+                if (showOptions) {
+                    CompressTier.values().forEach { tier ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth()
+                                .clickable(enabled = !isProcessing) {
+                                    viewModel.compressConfig.value = config.copy(tier = tier)
+                                }
+                                .padding(vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(
+                                selected = config.tier == tier,
+                                onClick = { viewModel.compressConfig.value = config.copy(tier = tier) },
+                                enabled = !isProcessing
+                            )
+                            Text(when (tier) {
+                                CompressTier.BASIC -> "Higher image quality"
+                                CompressTier.RECOMMENDED -> "Balanced"
+                                CompressTier.EXTREME -> "Smaller file"
+                            })
+                        }
                     }
                 }
             }
-        }
-    }
-}
 
-@Composable
-fun CompressIcon(
-    tint: Color,
-    modifier: Modifier = Modifier
-) {
-    Canvas(modifier = modifier.size(24.dp)) {
-        val width = size.width
-        val height = size.height
-        val strokeWidth = 2.dp.toPx()
-        
-        drawLine(
-            color = tint,
-            start = Offset(width * 0.2f, height * 0.5f),
-            end = Offset(width * 0.8f, height * 0.5f),
-            strokeWidth = strokeWidth
-        )
-        
-        val upperArrowYEnd = height * 0.4f
-        drawLine(
-            color = tint,
-            start = Offset(width * 0.5f, height * 0.15f),
-            end = Offset(width * 0.5f, upperArrowYEnd),
-            strokeWidth = strokeWidth
-        )
-        drawLine(
-            color = tint,
-            start = Offset(width * 0.35f, height * 0.3f),
-            end = Offset(width * 0.5f, upperArrowYEnd),
-            strokeWidth = strokeWidth
-        )
-        drawLine(
-            color = tint,
-            start = Offset(width * 0.65f, height * 0.3f),
-            end = Offset(width * 0.5f, upperArrowYEnd),
-            strokeWidth = strokeWidth
-        )
-        
-        val lowerArrowYEnd = height * 0.6f
-        drawLine(
-            color = tint,
-            start = Offset(width * 0.5f, height * 0.85f),
-            end = Offset(width * 0.5f, lowerArrowYEnd),
-            strokeWidth = strokeWidth
-        )
-        drawLine(
-            color = tint,
-            start = Offset(width * 0.35f, height * 0.7f),
-            end = Offset(width * 0.5f, lowerArrowYEnd),
-            strokeWidth = strokeWidth
-        )
-        drawLine(
-            color = tint,
-            start = Offset(width * 0.65f, height * 0.7f),
-            end = Offset(width * 0.5f, lowerArrowYEnd),
-            strokeWidth = strokeWidth
-        )
+            PdfToolAction(
+                action = if (errorMessage == null) "Compress PDF" else "Retry compression",
+                processingLabel = "Compressing PDF…",
+                isProcessing = isProcessing,
+                progress = progress,
+                onRun = { viewModel.process(tool.id, context) },
+                onCancel = viewModel::cancelProcessing
+            )
+        }
     }
 }
 
@@ -8451,14 +7999,14 @@ fun PdfToImageSurgicalScreen(
                                         modifier = Modifier.size(24.dp)
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
-                                    
+
                                     val formatDisplay = when (config.format.lowercase()) {
                                         "jpg" -> "JPG"
                                         "png" -> "PNG"
                                         "webp" -> "WebP"
                                         else -> config.format.uppercase()
                                     }
-                                    
+
                                     Text(
                                         text = "Convert to $formatDisplay",
                                         style = MaterialTheme.typography.titleMedium,
@@ -8675,9 +8223,9 @@ fun PdfToPptSurgicalScreen(
                                         modifier = Modifier.size(24.dp)
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
-                                    
+
                                     val formatDisplay = config.exportFormat.uppercase()
-                                    
+
                                     Text(
                                         text = "Convert to $formatDisplay",
                                         style = MaterialTheme.typography.titleMedium,
@@ -9306,6 +8854,415 @@ fun PdfToExcelSurgicalScreen(
                             androidx.compose.material3.LinearProgressIndicator(
                                 color = excelGreen,
                                 trackColor = excelGreen.copy(alpha = 0.15f),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(6.dp)
+                                    .clip(RoundedCornerShape(3.dp))
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun PdfToMarkdownSurgicalScreen(
+    tool: PdfTool,
+    viewModel: ToolViewModel,
+    selectedFiles: List<Uri>,
+    isProcessing: Boolean,
+    isComplete: Boolean,
+    outputUris: List<Uri>,
+    progress: Float?,
+    innerPadding: PaddingValues,
+    accentColor: Color,
+    containerColor: Color
+) {
+    val context = LocalContext.current
+    val selectedFile = selectedFiles.firstOrNull()
+    val config by viewModel.pdfToMarkdownConfig.collectAsState()
+    val pageCount by viewModel.pageCount.collectAsState()
+    val mdAccent = accentColor
+    val panelBackground = MaterialTheme.colorScheme.surfaceContainer
+    val selectedBackground = accentColor.copy(alpha = 0.15f)
+
+    val fileSize = remember(selectedFile) {
+        selectedFile?.let { getFileSize(context, it) } ?: 0L
+    }
+    val fileName = remember(selectedFile) {
+        selectedFile?.let { getFileNameFromUri(context, it) } ?: "document.pdf"
+    }
+
+    LaunchedEffect(selectedFile) {
+        selectedFile?.let { viewModel.loadPageCount(context, it) }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(innerPadding)
+    ) {
+        if (isComplete) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 20.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                SuccessCard(
+                    tool = tool,
+                    outputUris = outputUris,
+                    onClear = { viewModel.resetCurrentRun() },
+                    accentColor = accentColor,
+                    containerColor = containerColor
+                )
+            }
+        } else {
+            Column(modifier = Modifier.fillMaxSize()) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = 20.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    Spacer(modifier = Modifier.height(4.dp))
+
+                    Text(
+                        text = "Selected File",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    selectedFile?.let {
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(16.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.3f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.PictureAsPdf,
+                                        contentDescription = "PDF Document",
+                                        tint = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.size(24.dp)
+                                    )
+                                }
+
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = fileName,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Spacer(modifier = Modifier.height(3.dp))
+                                    Text(
+                                        text = buildString {
+                                            append(formatFileSize(fileSize))
+                                            append(" - PDF Document")
+                                            pageCount?.takeIf { it > 0 }?.let { append(" - $it pages") }
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+
+                                IconButton(
+                                    onClick = { viewModel.removeFile(0) },
+                                    modifier = Modifier.size(34.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Close,
+                                        contentDescription = "Remove file",
+                                        tint = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // OCR Fallback toggle
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                viewModel.pdfToMarkdownConfig.value = config.copy(runOcr = !config.runOcr)
+                            },
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(selectedBackground),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.DocumentScanner,
+                                    contentDescription = "OCR Fallback",
+                                    tint = mdAccent,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "OCR Fallback",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = "Use text recognition for scanned pages",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+
+                            Switch(
+                                checked = config.runOcr,
+                                onCheckedChange = { value ->
+                                    viewModel.pdfToMarkdownConfig.value = config.copy(runOcr = value)
+                                },
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = Color.White,
+                                    checkedTrackColor = mdAccent,
+                                    uncheckedBorderColor = MaterialTheme.colorScheme.outline
+                                )
+                            )
+                        }
+                    }
+
+                    // Page Borders toggle
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                viewModel.pdfToMarkdownConfig.value = config.copy(includePageBorders = !config.includePageBorders)
+                            },
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(selectedBackground),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.HorizontalRule,
+                                    contentDescription = "Page Breaks",
+                                    tint = mdAccent,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Page Breaks",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = "Insert horizontal rules and page comments",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+
+                            Switch(
+                                checked = config.includePageBorders,
+                                onCheckedChange = { value ->
+                                    viewModel.pdfToMarkdownConfig.value = config.copy(includePageBorders = value)
+                                },
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = Color.White,
+                                    checkedTrackColor = mdAccent,
+                                    uncheckedBorderColor = MaterialTheme.colorScheme.outline
+                                )
+                            )
+                        }
+                    }
+
+                    // Info card
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = selectedBackground),
+                        border = BorderStroke(1.dp, mdAccent.copy(alpha = 0.25f))
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            verticalAlignment = Alignment.Top,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Info,
+                                contentDescription = "Conversion info",
+                                tint = mdAccent,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Text(
+                                text = "Extracts text from your PDF and formats it as Markdown with headings, lists, and tables. " +
+                                    "All processing happens offline on your device.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                lineHeight = 18.sp
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(18.dp))
+                }
+
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    color = MaterialTheme.colorScheme.surface,
+                    shadowElevation = 8.dp
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 12.dp)
+                    ) {
+                        Button(
+                            onClick = { viewModel.process(tool.id, context) },
+                            enabled = !isProcessing,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(56.dp),
+                            shape = RoundedCornerShape(28.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = mdAccent,
+                                contentColor = Color.White
+                            )
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Code,
+                                    contentDescription = "Convert to Markdown",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Text(
+                                    text = "Convert to Markdown",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (isProcessing) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.35f))
+                    .clickable(enabled = false) {},
+                contentAlignment = Alignment.Center
+            ) {
+                Card(
+                    modifier = Modifier.width(280.dp),
+                    shape = RoundedCornerShape(28.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 12.dp)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 34.dp, horizontal = 26.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(52.dp),
+                            color = mdAccent,
+                            strokeWidth = 4.dp
+                        )
+                        Spacer(modifier = Modifier.height(22.dp))
+                        Text(
+                            text = "Converting to Markdown...",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = if (config.runOcr) {
+                                "Extracting text with OCR fallback and formatting as Markdown"
+                            } else {
+                                "Extracting embedded text and formatting as Markdown"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center
+                        )
+                        Spacer(modifier = Modifier.height(22.dp))
+                        if (progress != null) {
+                            LinearProgressIndicator(
+                                progress = { progress },
+                                color = mdAccent,
+                                trackColor = mdAccent.copy(alpha = 0.15f),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(6.dp)
+                                    .clip(RoundedCornerShape(3.dp))
+                            )
+                        } else {
+                            LinearProgressIndicator(
+                                color = mdAccent,
+                                trackColor = mdAccent.copy(alpha = 0.15f),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(6.dp)

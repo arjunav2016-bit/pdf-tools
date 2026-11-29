@@ -337,14 +337,13 @@ fun ScanFlowScreen(
                     )
                 }
                 is ScanFlowState.Success -> {
-                    SuccessContent(
-                        outputUri = state.outputUri,
-                        accentColor = accentColor,
-                        containerColor = containerColor,
-                        onProcessAnother = {
-                            viewModel.reset()
+                    com.example.pdftools.ui.screens.PdfResultCard(
+                        output = state.outputUri,
+                        onAnother = viewModel::reset,
+                        loadPreview = { uri, index, width ->
+                            viewModel.renderPage(context, uri, index, width)
                         },
-                        onBack = onBack
+                        modifier = Modifier.padding(horizontal = 20.dp)
                     )
                 }
                 is ScanFlowState.Error -> {
@@ -570,143 +569,6 @@ private fun ProcessingContent(
     }
 }
 
-// ==================== SUCCESS CONTENT ====================
-
-@Composable
-private fun SuccessContent(
-    outputUri: android.net.Uri,
-    accentColor: Color,
-    containerColor: Color,
-    onProcessAnother: () -> Unit,
-    onBack: () -> Unit
-) {
-    val context = LocalContext.current
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
-    ) {
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(24.dp),
-            colors = CardDefaults.cardColors(containerColor = containerColor)
-        ) {
-            Column(
-                modifier = Modifier.padding(32.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(16.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(72.dp)
-                        .background(accentColor.copy(alpha = 0.15f), CircleShape),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.CheckCircle,
-                        contentDescription = null,
-                        tint = accentColor,
-                        modifier = Modifier.size(40.dp)
-                    )
-                }
-
-                Text(
-                    text = stringResource(R.string.scan_success),
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold
-                )
-
-                Text(
-                    text = stringResource(R.string.scan_success_detail),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center
-                )
-
-                Spacer(modifier = Modifier.height(8.dp))
-
-                // Open Result
-                Button(
-                    onClick = {
-                        try {
-                            val intent = android.content.Intent(android.content.Intent.ACTION_VIEW)
-                            val contentUri = if (outputUri.scheme == "content") {
-                                outputUri
-                            } else {
-                                androidx.core.content.FileProvider.getUriForFile(
-                                    context,
-                                    "com.example.pdftools.fileprovider",
-                                    java.io.File(outputUri.path ?: throw IllegalArgumentException("URI path is null"))
-                                )
-                            }
-                            intent.setDataAndType(contentUri, "application/pdf")
-                            intent.addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                            context.startActivity(intent)
-                        } catch (e: Exception) {
-                            Toast.makeText(context, e.message, Toast.LENGTH_SHORT).show()
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.buttonColors(containerColor = accentColor),
-                    shape = RoundedCornerShape(14.dp)
-                ) {
-                    @Suppress("DEPRECATION")
-                    Icon(Icons.Filled.OpenInNew, null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(stringResource(R.string.open_result), fontWeight = FontWeight.Bold)
-                }
-
-                // Share
-                OutlinedButton(
-                    onClick = {
-                        try {
-                            val contentUri = if (outputUri.scheme == "content") {
-                                outputUri
-                            } else {
-                                androidx.core.content.FileProvider.getUriForFile(
-                                    context,
-                                    "com.example.pdftools.fileprovider",
-                                    java.io.File(outputUri.path ?: throw IllegalArgumentException("URI path is null"))
-                                )
-                            }
-                            val shareIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
-                                type = "application/pdf"
-                                putExtra(android.content.Intent.EXTRA_STREAM, contentUri)
-                                addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                            }
-                            context.startActivity(android.content.Intent.createChooser(shareIntent, "Share"))
-                        } catch (e: Exception) {
-                            Toast.makeText(context, e.message, Toast.LENGTH_SHORT).show()
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.dp, accentColor)
-                ) {
-                    Icon(Icons.Filled.Share, null, tint = accentColor, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(stringResource(R.string.share), color = accentColor, fontWeight = FontWeight.Bold)
-                }
-
-                // Process Another
-                TextButton(
-                    onClick = onProcessAnother,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        stringResource(R.string.process_another_file),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-        }
-    }
-}
-
 // ==================== ERROR CONTENT ====================
 
 @Composable
@@ -747,7 +609,7 @@ private fun ErrorContent(
                 border = BorderStroke(1.dp, accentColor)
             ) {
                 Text(
-                    text = "Dismiss",
+                    text = "Review pages",
                     color = accentColor,
                     fontWeight = FontWeight.Bold
                 )

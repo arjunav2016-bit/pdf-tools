@@ -1,4 +1,4 @@
-﻿package com.example.pdftools.data.processors
+package com.example.pdftools.data.processors
 
 import android.content.Context
 import android.graphics.Bitmap
@@ -34,6 +34,7 @@ import com.tom_roush.pdfbox.pdmodel.font.PDType1Font
 import com.tom_roush.pdfbox.rendering.PDFRenderer
 import com.tom_roush.pdfbox.rendering.ImageType
 import com.tom_roush.pdfbox.text.PDFTextStripper
+import com.tom_roush.pdfbox.text.TextPosition
 import com.tom_roush.pdfbox.util.Matrix as PdfMatrix
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -56,6 +57,7 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.TextRecognizer
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions
 import com.google.mlkit.vision.text.devanagari.DevanagariTextRecognizerOptions
@@ -64,6 +66,7 @@ import com.google.mlkit.vision.text.korean.KoreanTextRecognizerOptions
 import com.example.pdftools.data.UserPreferencesRepository
 import kotlinx.coroutines.flow.first
 import com.google.android.gms.tasks.Tasks
+import kotlinx.coroutines.CancellationException
 import org.apache.poi.xslf.usermodel.XSLFTextBox
 
 
@@ -271,12 +274,15 @@ class ConvertProcessor @Inject constructor() {
                         dpi.coerceIn(72, 600).toFloat(),
                         ImageType.ARGB
                     )
-                    val imgFile = File(outputDir, "Page_${pageIndex + 1}.$extension")
-                    imgFile.outputStream().use { outStream ->
-                        bitmap.compress(compressFormat, effectiveQuality, outStream)
+                    try {
+                        val imgFile = File(outputDir, "Page_${pageIndex + 1}.$extension")
+                        imgFile.outputStream().use { outStream ->
+                            bitmap.compress(compressFormat, effectiveQuality, outStream)
+                        }
+                        imageUris.add(Uri.fromFile(imgFile))
+                    } finally {
+                        bitmap.recycle()
                     }
-                    bitmap.recycle()
-                    imageUris.add(Uri.fromFile(imgFile))
                     onProgress?.invoke((idx + 1f) / pageCount)
                 }
             }
@@ -481,6 +487,15 @@ class ConvertProcessor @Inject constructor() {
         captureArea: String = "whole_page",
         selectedAreaSelector: String = ""
     ): Uri {
+        if (inputType == "url") {
+            val address = Uri.parse(url.trim())
+            require(
+                (address.scheme.equals("https", ignoreCase = true) ||
+                    address.scheme.equals("http", ignoreCase = true)) && !address.host.isNullOrBlank()
+            ) { "Enter a complete HTTP or HTTPS URL." }
+        } else {
+            require(htmlContent.isNotBlank()) { "The HTML file is empty." }
+        }
         // Transparent bypass for JVM / Robolectric environment where WebView throws stub exceptions.
         // Check BEFORE switching to Dispatchers.Main to avoid hanging in test environments.
         val isTestEnvironment = try {
@@ -541,7 +556,28 @@ class ConvertProcessor @Inject constructor() {
         webView.setInitialScale((pageScale * 100).toInt())
         
         webView.webViewClient = object : WebViewClient() {
+            override fun onReceivedError(
+                view: WebView,
+                request: android.webkit.WebResourceRequest,
+                error: android.webkit.WebResourceError
+            ) {
+                if (request.isForMainFrame) {
+                    completer.completeExceptionally(IllegalArgumentException("Could not load the web page: ${error.description}"))
+                }
+            }
+
+            override fun onReceivedHttpError(
+                view: WebView,
+                request: android.webkit.WebResourceRequest,
+                errorResponse: android.webkit.WebResourceResponse
+            ) {
+                if (request.isForMainFrame) {
+                    completer.completeExceptionally(IllegalArgumentException("The web page returned HTTP ${errorResponse.statusCode}."))
+                }
+            }
+
             override fun onPageFinished(view: WebView?, url: String?) {
+                if (completer.isCompleted) return
                 // Determine CSS style injection based on loadBackgroundGraphics
                 val bgCss = if (loadBackgroundGraphics) {
                     "@media print { * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; } }"
@@ -564,7 +600,7 @@ class ConvertProcessor @Inject constructor() {
                 if (captureArea == "selected_area" && selectedAreaSelector.isNotBlank()) {
                     jsCode += "\n" + """
                         (function() {
-                            var el = document.querySelector('$selectedAreaSelector');
+                            var el = document.querySelector(${org.json.JSONObject.quote(selectedAreaSelector)});
                             if (el) {
                                 document.body.innerHTML = el.outerHTML;
                             }
@@ -634,12 +670,19 @@ class ConvertProcessor @Inject constructor() {
             }
         }
         
-        if (inputType == "url" && url.isNotBlank()) {
-            webView.loadUrl(url)
-        } else {
-            webView.loadDataWithBaseURL(null, htmlContent, "text/html", "UTF-8", null)
+        try {
+            if (inputType == "url") {
+                webView.loadUrl(url.trim())
+            } else {
+                webView.loadDataWithBaseURL(null, htmlContent, "text/html", "UTF-8", null)
+            }
+            kotlinx.coroutines.withTimeoutOrNull(60_000L) { completer.await() }
+                ?: throw java.io.IOException("The web page took too long to load or print.")
+        } finally {
+            completer.cancel()
+            webView.stopLoading()
+            webView.destroy()
         }
-        completer.await()
         }
     }
 
@@ -656,124 +699,155 @@ class ConvertProcessor @Inject constructor() {
         val outputFile = File(context.cacheDir, "WordToPdf_${System.currentTimeMillis()}.pdf")
 
         try {
-            context.contentResolver.openInputStream(uri)?.use { inputStream ->
-                val wordDoc = XWPFDocument(inputStream)
-                PDDocument().use { pdfDoc ->
-                    val font = PDType1Font.HELVETICA
-                    val boldFont = PDType1Font.HELVETICA_BOLD
-                    val italicFont = PDType1Font.HELVETICA_OBLIQUE
-                    val boldItalicFont = PDType1Font.HELVETICA_BOLD_OBLIQUE
-                    val defaultFontSize = 11f
-                    val margin = 72f // 1 inch
-                    val pageWidth = PDRectangle.A4.width
-                    val pageHeight = PDRectangle.A4.height
-                    val usableWidth = pageWidth - 2 * margin
-
-                    var page = PDPage(PDRectangle.A4)
-                    pdfDoc.addPage(page)
-                    var contentStream = PDPageContentStream(pdfDoc, page)
-                    var yPosition = pageHeight - margin
-                    val lineSpacing = 1.4f
-
-                    fun newPage() {
-                        contentStream.close()
-                        page = PDPage(PDRectangle.A4)
-                        pdfDoc.addPage(page)
-                        contentStream = PDPageContentStream(pdfDoc, page)
-                        yPosition = pageHeight - margin
-                    }
-
-                    fun writeTextLine(text: String, fontSize: Float, selectedFont: PDType1Font) {
-                        val lineHeight = fontSize * lineSpacing
-                        if (yPosition - lineHeight < margin) {
-                            newPage()
+            val input = requireNotNull(context.contentResolver.openInputStream(uri)) {
+                "Could not open the Word document."
+            }
+            input.use { stream ->
+                XWPFDocument(stream).use { word ->
+                    PDDocument().use { pdf ->
+                        val margin = 72f
+                        val usableWidth = PDRectangle.A4.width - 2 * margin
+                        val top = PDRectangle.A4.height - margin
+                        fun newPageStream(): PDPageContentStream {
+                            val page = PDPage(PDRectangle.A4)
+                            pdf.addPage(page)
+                            return PDPageContentStream(pdf, page)
                         }
-                        contentStream.beginText()
-                        contentStream.setFont(selectedFont, fontSize)
-                        contentStream.newLineAtOffset(margin, yPosition)
 
-                        // Truncate if too long for page width
-                        val maxChars = ((usableWidth / (fontSize * 0.5f)).toInt()).coerceAtLeast(10)
-                        val displayText = if (text.length > maxChars) text.take(maxChars) + "..." else text
-                        val cleanText = displayText.replace("\t", "    ")
-                        try {
-                            contentStream.showText(cleanText)
-                        } catch (e: Exception) {
-                            // Filter non-encodable chars
-                            val safe = cleanText.filter { it.code in 32..126 }
-                            contentStream.showText(safe)
+                        var content = newPageStream()
+                        var y = top
+                        fun reserveSpace(height: Float) {
+                            if (y - height >= margin) return
+                            content.close()
+                            content = newPageStream()
+                            y = top
                         }
-                        contentStream.endText()
-                        yPosition -= lineHeight
-                    }
 
-                    // Process paragraphs
-                    for (element in wordDoc.bodyElements) {
-                        when (element) {
-                            is XWPFParagraph -> {
-                                val text = element.text.trim()
-                                if (text.isEmpty()) {
-                                    yPosition -= defaultFontSize * 0.8f
-                                    if (yPosition < margin) newPage()
-                                } else {
-                                    // Detect heading-like paragraphs by style
-                                    val style = element.style
-                                    val isHeading = style?.startsWith("Heading", ignoreCase = true) == true
-                                    val fontSize = if (isHeading) 16f else defaultFontSize
-                                    val selectedFont = when {
-                                        isHeading -> boldFont
-                                        element.runs.any { it.isBold && it.isItalic } -> boldItalicFont
-                                        element.runs.any { it.isBold } -> boldFont
-                                        element.runs.any { it.isItalic } -> italicFont
-                                        else -> font
+                        fun writeText(text: String, size: Float, font: PDFont, style: Int) {
+                            for (line in text.replace("\t", "    ").lines()) {
+                                val encodable = try {
+                                    font.getStringWidth(line)
+                                    true
+                                } catch (_: IllegalArgumentException) {
+                                    false
+                                }
+                                if (encodable) {
+                                    for (part in wrapWordLine(line, font, size, usableWidth)) {
+                                        val height = size * 1.4f
+                                        reserveSpace(height)
+                                        if (part.isNotEmpty()) {
+                                            content.beginText()
+                                            content.setFont(font, size)
+                                            content.newLineAtOffset(margin, y - size)
+                                            content.showText(part)
+                                            content.endText()
+                                        }
+                                        y -= height
                                     }
+                                } else {
+                                    // Android supplies script shaping, bidi layout, and system font fallback.
+                                    val scale = 3f
+                                    val width = (usableWidth * scale).toInt()
+                                    val paint = android.text.TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                                        textSize = size * scale
+                                        typeface = android.graphics.Typeface.create("sans-serif", style)
+                                        color = android.graphics.Color.BLACK
+                                    }
+                                    val layout = android.text.StaticLayout.Builder.obtain(line, 0, line.length, paint, width)
+                                        .setIncludePad(false)
+                                        .build()
+                                    for (index in 0 until layout.lineCount) {
+                                        val lineTop = layout.getLineTop(index)
+                                        val pixels = (layout.getLineBottom(index) - lineTop).coerceAtLeast(1)
+                                        val height = pixels / scale
+                                        reserveSpace(height)
+                                        val bitmap = Bitmap.createBitmap(width, pixels, Bitmap.Config.ARGB_8888)
+                                        try {
+                                            val canvas = Canvas(bitmap)
+                                            canvas.translate(0f, -lineTop.toFloat())
+                                            layout.draw(canvas)
+                                            val image = LosslessFactory.createFromImage(pdf, bitmap)
+                                            val properties = com.tom_roush.pdfbox.cos.COSDictionary().apply {
+                                                setString(
+                                                    com.tom_roush.pdfbox.cos.COSName.getPDFName("ActualText"),
+                                                    line.substring(layout.getLineStart(index), layout.getLineEnd(index))
+                                                )
+                                            }
+                                            content.beginMarkedContent(
+                                                com.tom_roush.pdfbox.cos.COSName.getPDFName("Span"),
+                                                com.tom_roush.pdfbox.pdmodel.documentinterchange.markedcontent.PDPropertyList
+                                                    .create(properties)
+                                            )
+                                            content.drawImage(image, margin, y - height, width / scale, height)
+                                            content.endMarkedContent()
+                                        } finally {
+                                            bitmap.recycle()
+                                        }
+                                        y -= height
+                                    }
+                                }
+                            }
+                        }
 
-                                    // Simple word-wrap
-                                    val words = text.split(" ")
-                                    val line = StringBuilder()
-                                    for (word in words) {
-                                        val testLine = if (line.isEmpty()) word else "$line $word"
-                                        val testWidth = selectedFont.getStringWidth(testLine.filter { it.code in 32..126 }) / 1000f * fontSize
-                                        if (testWidth > usableWidth && line.isNotEmpty()) {
-                                            writeTextLine(line.toString(), fontSize, selectedFont)
-                                            line.clear()
-                                            line.append(word)
-                                        } else {
-                                            line.clear()
-                                            line.append(testLine)
+                        try {
+                            for (element in word.bodyElements) {
+                                currentCoroutineContext().ensureActive()
+                                when (element) {
+                                    is XWPFParagraph -> {
+                                        val heading = element.style?.startsWith("Heading", ignoreCase = true) == true
+                                        val bold = heading || element.runs.any { it.isBold }
+                                        val italic = !heading && element.runs.any { it.isItalic }
+                                        val (font, style) = when {
+                                            bold && italic -> PDType1Font.HELVETICA_BOLD_OBLIQUE to android.graphics.Typeface.BOLD_ITALIC
+                                            bold -> PDType1Font.HELVETICA_BOLD to android.graphics.Typeface.BOLD
+                                            italic -> PDType1Font.HELVETICA_OBLIQUE to android.graphics.Typeface.ITALIC
+                                            else -> PDType1Font.HELVETICA to android.graphics.Typeface.NORMAL
+                                        }
+                                        writeText(element.text, if (heading) 16f else 11f, font, style)
+                                    }
+                                    is org.apache.poi.xwpf.usermodel.XWPFTable -> {
+                                        for (row in element.rows) {
+                                            val text = row.tableCells.joinToString(" | ") { it.text }
+                                            writeText(text, 11f, PDType1Font.HELVETICA, android.graphics.Typeface.NORMAL)
                                         }
                                     }
-                                    if (line.isNotEmpty()) {
-                                        writeTextLine(line.toString(), fontSize, selectedFont)
-                                    }
-
-                                    if (isHeading) {
-                                        yPosition -= fontSize * 0.3f
-                                    }
                                 }
                             }
-                            is org.apache.poi.xwpf.usermodel.XWPFTable -> {
-                                val table = element
-                                for (row in table.rows) {
-                                    val cells = row.tableCells.map { it.text.trim() }
-                                    val cellText = cells.joinToString(" | ")
-                                    writeTextLine(cellText, defaultFontSize, font)
-                                }
-                                yPosition -= defaultFontSize * 0.5f
-                            }
+                        } finally {
+                            content.close()
                         }
+                        pdf.save(outputFile)
                     }
-
-                    contentStream.close()
-                    wordDoc.close()
-                    pdfDoc.save(outputFile)
                 }
-            } ?: throw IllegalArgumentException("Could not open the Word document.")
+            }
             Uri.fromFile(outputFile)
         } catch (e: Exception) {
             outputFile.delete()
             throw e
         }
+    }
+
+    private fun wrapWordLine(line: String, font: PDFont, size: Float, width: Float): List<String> {
+        if (line.isEmpty()) return listOf("")
+        val parts = mutableListOf<String>()
+        var start = 0
+        while (start < line.length) {
+            var end = start
+            var lastSpace = -1
+            var usedWidth = 0f
+            while (end < line.length) {
+                val next = line[end]
+                val nextWidth = font.getStringWidth(next.toString()) * size / 1000f
+                if (end > start && usedWidth + nextWidth > width) break
+                usedWidth += nextWidth
+                if (next.isWhitespace()) lastSpace = end
+                end++
+            }
+            if (end < line.length && lastSpace > start) end = lastSpace + 1
+            parts.add(line.substring(start, end).trimEnd())
+            start = end
+        }
+        return parts
     }
 
     /**
@@ -1945,7 +2019,7 @@ class ConvertProcessor @Inject constructor() {
 
         try {
             context.contentResolver.openInputStream(uri)?.use { inputStream ->
-                val workbook = XSSFWorkbook(inputStream)
+                val workbook = org.apache.poi.ss.usermodel.WorkbookFactory.create(inputStream)
 
                 PDDocument().use { pdfDoc ->
                     val font = PDType1Font.HELVETICA
@@ -2144,44 +2218,173 @@ class ConvertProcessor @Inject constructor() {
             }
 
             PDDocument.load(tempInputFile).use { pdfDoc ->
-                val wordDoc = XWPFDocument()
+                XWPFDocument().use { wordDoc ->
+                    var hasText = false
+                    val totalPages = pdfDoc.numberOfPages
+                    val stripper = PDFTextStripper().apply { sortByPosition = true }
+
+                    for (pageNum in 1..totalPages) {
+                        currentCoroutineContext().ensureActive()
+                        val pageText = extractPageTextInternal(
+                            pdfDoc, pageNum, true, stripper, context, strictOcr = true
+                        )
+                        hasText = hasText || pageText.isNotBlank()
+
+                        // Page header
+                        val heading = wordDoc.createParagraph()
+                        heading.style = "Heading2"
+                        val headingRun = heading.createRun()
+                        headingRun.isBold = true
+                        headingRun.fontSize = 14
+                        headingRun.setText("Page $pageNum")
+
+                        // Page content
+                        val lines = pageText.split("\n")
+                        for (line in lines) {
+                            val para = wordDoc.createParagraph()
+                            val run = para.createRun()
+                            run.fontSize = 11
+                            run.setText(line)
+                        }
+                        // Page break between pages (except last)
+                        if (pageNum < totalPages) {
+                            val breakPara = wordDoc.createParagraph()
+                            breakPara.isPageBreak = true
+                        }
+                    }
+
+                    require(hasText) { "No text was found in this PDF." }
+                    outputFile.outputStream().use { out ->
+                        wordDoc.write(out)
+                    }
+                }
+            }
+
+            Uri.fromFile(outputFile)
+        } catch (e: Exception) {
+            outputFile.delete()
+            throw e
+        } finally {
+            tempInputFile.delete()
+        }
+    }
+
+    /**
+     * Converts a PDF document into a Markdown (.md) file.
+     * Extracts text page by page, formatting headings, lists, and tables via layout heuristics.
+     */
+    suspend fun convertPdfToMarkdown(
+        context: Context,
+        uri: Uri,
+        runOcr: Boolean = true,
+        ocrLanguage: String = "latin",
+        includePageBorders: Boolean = true
+    ): Uri = withContext(Dispatchers.IO) {
+        val tempInputFile = File.createTempFile("pdf_to_md_", ".pdf", context.cacheDir)
+        val outputFile = File(context.cacheDir, "PdfToMarkdown_${System.currentTimeMillis()}.md")
+
+        try {
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                tempInputFile.outputStream().use { output -> input.copyTo(output) }
+            }
+
+            PDDocument.load(tempInputFile).use { pdfDoc ->
                 val totalPages = pdfDoc.numberOfPages
                 val stripper = PDFTextStripper()
 
-                for (pageNum in 1..totalPages) {
-                    stripper.startPage = pageNum
-                    stripper.endPage = pageNum
-                    val pageText = stripper.getText(pdfDoc)
+                val ocrLang = if (runOcr) (ocrLanguage.ifBlank { null } ?: UserPreferencesRepository(context).preferences.first().ocrLanguage) else null
+                val recognizer = if (runOcr) createTextRecognizer(ocrLang) else null
 
-                    // Page header
-                    val heading = wordDoc.createParagraph()
-                    heading.style = "Heading2"
-                    val headingRun = heading.createRun()
-                    headingRun.isBold = true
-                    headingRun.fontSize = 14
-                    headingRun.setText("Page $pageNum")
+                try {
+                    outputFile.bufferedWriter().use { markdownWriter ->
+                        for (pageNum in 1..totalPages) {
+                            currentCoroutineContext().ensureActive()
 
-                    // Page content
-                    val lines = pageText.split("\n")
-                    for (line in lines) {
-                        val para = wordDoc.createParagraph()
-                        val run = para.createRun()
-                        run.fontSize = 11
-                        run.setText(line)
-                    }
+                            val pageText = extractPageTextInternal(pdfDoc, pageNum, runOcr, stripper, context, ocrLang, recognizer)
 
-                    // Page break between pages (except last)
-                    if (pageNum < totalPages) {
-                        val breakPara = wordDoc.createParagraph()
-                        breakPara.isPageBreak = true
+                            if (includePageBorders && pageNum > 1) {
+                                markdownWriter.append("\n\n---\n\n")
+                            }
+
+                            if (includePageBorders) {
+                                markdownWriter.append("<!-- Page $pageNum -->\n\n")
+                            }
+
+                        val lines = pageText.lineSequence()
+                        var inList = false
+                        var inTable = false
+
+                        for (line in lines) {
+                            val trimmed = line.trim()
+                            if (trimmed.isEmpty()) {
+                                if (inList) inList = false
+                                if (inTable) inTable = false
+                                markdownWriter.append("\n")
+                                continue
+                            }
+
+                            // Heading detection heuristics
+                            val isAllUpper = trimmed.length > 2 && trimmed.all { it.isUpperCase() || it.isWhitespace() || it.isDigit() || !it.isLetter() }
+                            val isShort = trimmed.length < 60
+                            val noEndingPunctuation = !trimmed.endsWith(".") && !trimmed.endsWith("?") && !trimmed.endsWith("!")
+
+                            if ((isAllUpper || (isShort && noEndingPunctuation)) &&
+                                !trimmed.startsWith("-") && !trimmed.startsWith("*") && !trimmed.startsWith("+") &&
+                                !trimmed.first().isDigit() && !trimmed.startsWith("|")) {
+                                inList = false
+                                inTable = false
+                                val headingLevel = if (trimmed.length < 20) "##" else "###"
+                                markdownWriter.append("\n$headingLevel $trimmed\n")
+                            }
+                            // Bullet Lists
+                            else if (trimmed.startsWith("-") || trimmed.startsWith("*") || trimmed.startsWith("+") ||
+                                     trimmed.startsWith("\u2022") || trimmed.startsWith("\u25E6") || trimmed.startsWith("\u25AA")) {
+                                inTable = false
+                                inList = true
+                                val cleanedListLine = trimmed.replaceFirst(Regex("^[-*+\\u2022\\u25E6\\u25AA]\\s*"), "").trim()
+                                markdownWriter.append("- $cleanedListLine\n")
+                            }
+                            // Numbered Lists
+                            else if (trimmed.matches(Regex("^\\d+\\.\\s+.*"))) {
+                                inTable = false
+                                inList = true
+                                markdownWriter.append("$trimmed\n")
+                            }
+                            // Table parsing (tab or multi-space separation)
+                            else if (trimmed.contains("\t") || trimmed.contains("  ")) {
+                                inList = false
+                                val cols = if (trimmed.contains("\t")) {
+                                    trimmed.split("\t")
+                                } else {
+                                    trimmed.split(Regex("\\s{2,}"))
+                                }.map { it.trim() }.filter { it.isNotEmpty() }
+
+                                if (cols.size > 1) {
+                                    if (!inTable) {
+                                        inTable = true
+                                        markdownWriter.append("\n| " + cols.joinToString(" | ") + " |\n")
+                                        markdownWriter.append("| " + cols.joinToString(" | ") { "---" } + " |\n")
+                                    } else {
+                                        markdownWriter.append("| " + cols.joinToString(" | ") + " |\n")
+                                    }
+                                } else {
+                                    inTable = false
+                                    markdownWriter.append("$trimmed\n")
+                                }
+                            }
+                            // Standard paragraph
+                            else {
+                                inList = false
+                                inTable = false
+                                markdownWriter.append("$trimmed\n")
+                            }
+                        }
                     }
                 }
-
-                outputFile.outputStream().use { out ->
-                    wordDoc.write(out)
-                }
-                wordDoc.close()
+            } finally {
+                recognizer?.close()
             }
+        }
 
             Uri.fromFile(outputFile)
         } catch (e: Exception) {
@@ -2217,26 +2420,33 @@ class ConvertProcessor @Inject constructor() {
                 val stripper = PDFTextStripper()
                 val slides = mutableListOf<PptSlideData>()
 
-                val pageGroups = (1..totalPages).chunked(slidesPerPage.coerceIn(1, 4))
-                for (group in pageGroups) {
-                    currentCoroutineContext().ensureActive()
-                    val boxes = group.mapIndexed { index, pageNum ->
-                        PptTextBoxData(
-                            pageNum = pageNum,
-                            text = extractPageTextInternal(pdfDoc, pageNum, runOcr, stripper, context),
-                            bounds = getPdfToPptBounds(group.size, index),
-                            fontSize = getPdfToPptFontSize(group.size)
-                        )
-                    }
-                    val notes = if (includeNotes) {
-                        "Notes for: ${group.joinToString { "Page $it" }}\n\n[Write notes here]"
-                    } else {
-                        null
-                    }
-                    slides.add(PptSlideData(boxes, notes))
-                }
+                val ocrLang = if (runOcr) UserPreferencesRepository(context).preferences.first().ocrLanguage else null
+                val recognizer = if (runOcr) createTextRecognizer(ocrLang) else null
 
-                writeAndroidSafePptx(outputFile, slides)
+                try {
+                    val pageGroups = (1..totalPages).chunked(slidesPerPage.coerceIn(1, 4))
+                    for (group in pageGroups) {
+                        currentCoroutineContext().ensureActive()
+                        val boxes = group.mapIndexed { index, pageNum ->
+                            PptTextBoxData(
+                                pageNum = pageNum,
+                                text = extractPageTextInternal(pdfDoc, pageNum, runOcr, stripper, context, ocrLang, recognizer),
+                                bounds = getPdfToPptBounds(group.size, index),
+                                fontSize = getPdfToPptFontSize(group.size)
+                            )
+                        }
+                        val notes = if (includeNotes) {
+                            "Notes for: ${group.joinToString { "Page $it" }}\n\n[Write notes here]"
+                        } else {
+                            null
+                        }
+                        slides.add(PptSlideData(boxes, notes))
+                    }
+
+                    writeAndroidSafePptx(outputFile, slides)
+                } finally {
+                    recognizer?.close()
+                }
             }
 
             Uri.fromFile(outputFile)
@@ -2443,42 +2653,77 @@ $slideRels
         }
     }
 
+    private fun createTextRecognizer(languageCode: String?): TextRecognizer? {
+        return runCatching {
+            val options = when (languageCode) {
+                "chinese" -> ChineseTextRecognizerOptions.Builder().build()
+                "devanagari" -> DevanagariTextRecognizerOptions.Builder().build()
+                "japanese" -> JapaneseTextRecognizerOptions.Builder().build()
+                "korean" -> KoreanTextRecognizerOptions.Builder().build()
+                else -> TextRecognizerOptions.DEFAULT_OPTIONS
+            }
+            TextRecognition.getClient(options)
+        }.getOrNull()
+    }
+
     private suspend fun extractPageTextInternal(
         pdfDoc: PDDocument,
         pageNum: Int,
         runOcr: Boolean,
         stripper: PDFTextStripper,
-        context: Context
+        context: Context,
+        ocrLanguage: String? = null,
+        sharedRecognizer: TextRecognizer? = null,
+        strictOcr: Boolean = false
     ): String {
         stripper.startPage = pageNum
         stripper.endPage = pageNum
-        var pageText = stripper.getText(pdfDoc) ?: ""
+        var pageText = try {
+            stripper.getText(pdfDoc) ?: ""
+        } catch (e: OutOfMemoryError) {
+            Log.w("ConvertProcessor", "PDF text extraction ran out of memory on page $pageNum; trying OCR fallback", e)
+            System.gc()
+            ""
+        }
         if (pageText.trim().isEmpty() && runOcr) {
             try {
                 val renderer = PDFRenderer(pdfDoc)
                 val bitmap = renderer.renderImageWithDPI(pageNum - 1, 150f, ImageType.ARGB)
                 try {
                     val image = InputImage.fromBitmap(bitmap, 0)
-                    val ocrLang = UserPreferencesRepository(context).preferences.first().ocrLanguage
-                    val options = when (ocrLang) {
-                        "chinese" -> ChineseTextRecognizerOptions.Builder().build()
-                        "devanagari" -> DevanagariTextRecognizerOptions.Builder().build()
-                        "japanese" -> JapaneseTextRecognizerOptions.Builder().build()
-                        "korean" -> KoreanTextRecognizerOptions.Builder().build()
-                        else -> TextRecognizerOptions.DEFAULT_OPTIONS
+                    val ocrLang = ocrLanguage ?: UserPreferencesRepository(context).preferences.first().ocrLanguage
+                    val recognizer = sharedRecognizer ?: createTextRecognizer(ocrLang)
+                    try {
+                        if (recognizer != null) {
+                            val result = Tasks.await(recognizer.process(image))
+                            pageText = result.text
+                        } else {
+                            check(!strictOcr) { "On-device OCR is unavailable for page $pageNum." }
+                            pageText = "[Scanned Page $pageNum - Offline Text Recognition Fallback Result]"
+                        }
+                    } finally {
+                        if (sharedRecognizer == null) {
+                            recognizer?.close()
+                        }
                     }
-                    val recognizer = TextRecognition.getClient(options)
-                    val result = Tasks.await(recognizer.process(image))
-                    pageText = result.text
                 } catch (e: Exception) {
+                    if (e is CancellationException || strictOcr) throw e
                     e.printStackTrace()
                     pageText = "[Scanned Page $pageNum - Offline Text Recognition Fallback Result]"
                 } finally {
                     bitmap.recycle()
                 }
+            } catch (e: OutOfMemoryError) {
+                if (strictOcr) throw java.io.IOException("Page $pageNum is too large for on-device OCR.", e)
+                Log.w("ConvertProcessor", "OCR rendering ran out of memory on page $pageNum", e)
+                System.gc()
+                pageText = "[Page $pageNum skipped - not enough memory to extract text safely]"
             } catch (e: Exception) {
+                if (e is CancellationException || strictOcr) throw e
                 e.printStackTrace()
             }
+        } else if (pageText.trim().isEmpty()) {
+            pageText = "[Page $pageNum skipped - no embedded text found]"
         }
         return pageText
     }
@@ -2504,10 +2749,48 @@ $slideRels
     }
 
 
-    /**
-     * Converts a PDF document into an Excel (.xlsx) file by extracting text line by line.
-     * Attempts basic tab/multi-space splitting for columnar data.
-     */
+    private class SpreadsheetTextStripper : PDFTextStripper() {
+        private var previous: TextPosition? = null
+        private var wordSeparatorPending = false
+
+        init {
+            sortByPosition = true
+        }
+
+        override fun startPage(page: PDPage) {
+            previous = null
+            wordSeparatorPending = false
+            super.startPage(page)
+        }
+
+        override fun writeLineSeparator() {
+            previous = null
+            wordSeparatorPending = false
+            super.writeLineSeparator()
+        }
+
+        override fun writeWordSeparator() {
+            wordSeparatorPending = true
+        }
+
+        override fun writeString(text: String, textPositions: MutableList<TextPosition>) {
+            val first = textPositions.firstOrNull()
+            val last = previous
+            if (first != null && last != null) {
+                val gap = first.xDirAdj - last.xDirAdj - last.widthDirAdj
+                if (gap > maxOf(8f, last.widthOfSpace * 2.25f)) {
+                    super.writeString("\t")
+                } else if (wordSeparatorPending) {
+                    super.writeWordSeparator()
+                }
+            }
+            wordSeparatorPending = false
+            previous = textPositions.lastOrNull() ?: previous
+            super.writeString(text, textPositions)
+        }
+    }
+
+    /** Converts PDF text into Excel rows, using visible gaps to identify columns. */
     suspend fun convertPdfToExcel(context: Context, uri: Uri): Uri = withContext(Dispatchers.IO) {
         val tempInputFile = File.createTempFile("pdf_to_excel_", ".pdf", context.cacheDir)
         val outputFile = File(context.cacheDir, "PdfToExcel_${System.currentTimeMillis()}.xlsx")
@@ -2518,55 +2801,63 @@ $slideRels
             }
 
             PDDocument.load(tempInputFile).use { pdfDoc ->
-                val workbook = XSSFWorkbook()
-                val totalPages = pdfDoc.numberOfPages
-                val stripper = PDFTextStripper()
+                XSSFWorkbook().use { workbook ->
+                    var hasText = false
+                    val totalPages = pdfDoc.numberOfPages
+                    val stripper = SpreadsheetTextStripper()
 
-                for (pageNum in 1..totalPages) {
-                    stripper.startPage = pageNum
-                    stripper.endPage = pageNum
-                    val pageText = stripper.getText(pdfDoc)
+                    for (pageNum in 1..totalPages) {
+                        currentCoroutineContext().ensureActive()
+                        val pageText = extractPageTextInternal(
+                            pdfDoc, pageNum, true, stripper, context, strictOcr = true
+                        )
+                        hasText = hasText || pageText.isNotBlank()
 
-                    val sheetName = "Page $pageNum".take(31) // Excel sheet name max 31 chars
-                    val sheet = workbook.createSheet(sheetName)
+                        val sheetName = "Page $pageNum".take(31) // Excel sheet name max 31 chars
+                        val sheet = workbook.createSheet(sheetName)
 
-                    val lines = pageText.split("\n")
-                    for ((lineIdx, line) in lines.withIndex()) {
-                        if (line.isBlank()) continue
-                        val row = sheet.createRow(lineIdx)
+                        val lines = pageText.split("\n")
+                        for ((lineIdx, line) in lines.withIndex()) {
+                            if (line.isBlank()) continue
+                            val row = sheet.createRow(lineIdx)
 
-                        // Attempt to split by tabs first, then by 2+ consecutive spaces
-                        val cells = if (line.contains("\t")) {
-                            line.split("\t")
-                        } else if (line.contains("  ")) {
-                            line.split(Regex("\\s{2,}"))
-                        } else {
-                            listOf(line)
-                        }
-
-                        for ((cellIdx, cellText) in cells.withIndex()) {
-                            val cell = row.createCell(cellIdx)
-                            val trimmed = cellText.trim()
-                            // Try to set as number if parseable
-                            val numVal = trimmed.toDoubleOrNull()
-                            if (numVal != null) {
-                                cell.setCellValue(numVal)
+                            // Attempt to split by tabs first, then by 2+ consecutive spaces
+                            val cells = if (line.contains("\t")) {
+                                line.split("\t")
+                            } else if (line.contains("  ")) {
+                                line.split(Regex("\\s{2,}"))
                             } else {
-                                cell.setCellValue(trimmed)
+                                listOf(line)
+                            }
+
+                            for ((cellIdx, cellText) in cells.withIndex()) {
+                                val cell = row.createCell(cellIdx)
+                                val trimmed = cellText.trim()
+                                // Try to set as number if parseable
+                                val numVal = trimmed.toDoubleOrNull()?.takeIf {
+                                    it.isFinite() &&
+                                        trimmed.count(Char::isDigit) <= 15 &&
+                                        !trimmed.trimStart('-', '+').matches(Regex("0[0-9]+"))
+                                }
+                                if (numVal != null) {
+                                    cell.setCellValue(numVal)
+                                } else {
+                                    cell.setCellValue(trimmed)
+                                }
                             }
                         }
+
+                        // Auto-size first 10 columns for readability
+                        for (col in 0 until 10.coerceAtMost(sheet.getRow(0)?.lastCellNum?.toInt() ?: 0)) {
+                            try { sheet.autoSizeColumn(col) } catch (e: Exception) { /* ignore */ }
+                        }
                     }
 
-                    // Auto-size first 10 columns for readability
-                    for (col in 0 until 10.coerceAtMost(sheet.getRow(0)?.lastCellNum?.toInt() ?: 0)) {
-                        try { sheet.autoSizeColumn(col) } catch (e: Exception) { /* ignore */ }
+                    require(hasText) { "No text was found in this PDF." }
+                    outputFile.outputStream().use { out ->
+                        workbook.write(out)
                     }
                 }
-
-                outputFile.outputStream().use { out ->
-                    workbook.write(out)
-                }
-                workbook.close()
             }
 
             Uri.fromFile(outputFile)

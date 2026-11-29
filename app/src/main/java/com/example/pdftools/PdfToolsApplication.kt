@@ -4,6 +4,10 @@ import android.app.Application
 import com.example.pdftools.data.PdfPreviewRepository
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import dagger.hilt.android.HiltAndroidApp
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import java.io.File
 import javax.inject.Inject
 
@@ -13,10 +17,14 @@ class PdfToolsApplication : Application() {
     @Inject
     lateinit var pdfPreviewRepository: PdfPreviewRepository
 
+    private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     override fun onCreate() {
         super.onCreate()
         PDFBoxResourceLoader.init(this)
-        deleteExpiredCacheFiles()
+        applicationScope.launch {
+            deleteExpiredCacheFiles()
+        }
     }
 
     private fun deleteExpiredCacheFiles() {

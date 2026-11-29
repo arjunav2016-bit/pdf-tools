@@ -9,14 +9,37 @@ import android.os.Environment
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.widget.Toast
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.FileProvider
 import com.example.pdftools.data.PdfTool
 import java.io.File
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * Helper functions for ToolScreen file output handling.
  */
+
+@Composable
+internal fun rememberRecentFileAvailable(path: String): State<Boolean?> {
+    val context = LocalContext.current
+    return produceState<Boolean?>(null, path) {
+        value = null
+        value = withContext(Dispatchers.IO) {
+            val uri = Uri.parse(path)
+            if (uri.scheme == "content") {
+                runCatching { context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { true } }
+                    .getOrNull() == true
+            } else {
+                uri.path?.let { File(it).isFile } == true
+            }
+        }
+    }
+}
 
 internal fun openOutputUris(context: Context, tool: PdfTool, uris: List<Uri>) {
     try {
@@ -135,6 +158,7 @@ internal fun getOutputExtension(tool: PdfTool, uri: Uri): String {
         "pdf_to_word" -> "docx"
         "pdf_to_ppt" -> "pptx"
         "pdf_to_excel" -> "xlsx"
+        "pdf_to_markdown" -> "md"
         "ocr_pdf", "compare_pdf" -> "txt"
         else -> "pdf"
     }
@@ -151,6 +175,7 @@ internal fun getOutputMimeType(tool: PdfTool, uri: Uri): String {
         "otp" -> "application/vnd.oasis.opendocument.presentation-template"
 
         "xlsx" -> "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        "md" -> "text/markdown"
         "pdf" -> "application/pdf"
         else -> "application/octet-stream"
     }
@@ -160,6 +185,7 @@ internal fun getActionButtonText(toolId: String): String {
     return when (toolId) {
         "merge_pdf" -> "Merge PDFs"
         "compress_pdf" -> "Compress PDF"
+        "reduce_image_size" -> "Reduce Image Size"
         "jpg_to_pdf" -> "Convert to PDF"
         "pdf_to_jpg" -> "Convert to Images"
         "split_pdf" -> "Process PDF"
@@ -173,13 +199,13 @@ internal fun getActionButtonText(toolId: String): String {
         "crop_pdf" -> "Crop PDF"
         "organize_pdf" -> "Organize PDF"
         "repair_pdf" -> "Repair PDF"
-        "pdf_to_pdfa" -> "Convert to PDF/A"
+        "pdf_to_pdfa" -> "Export PDF/A Candidate"
         "sign_pdf" -> "Sign PDF"
         "redact_pdf" -> "Redact PDF"
         "pdf_forms" -> "Fill PDF Forms"
         "scan_to_pdf" -> "Assemble Scan"
         "ocr_pdf" -> "Extract Text"
-        "compare_pdf" -> "Compare PDFs"
+        "compare_pdf" -> "Compare Documents"
         "edit_pdf" -> "Save Annotations"
         "html_to_pdf" -> "Convert to PDF"
         "word_to_pdf" -> "Convert to PDF"
@@ -188,6 +214,7 @@ internal fun getActionButtonText(toolId: String): String {
         "pdf_to_word" -> "Convert to Word"
         "pdf_to_ppt" -> "Convert to PowerPoint"
         "pdf_to_excel" -> "Convert to Excel"
+        "pdf_to_markdown" -> "Convert to Markdown"
         else -> "Process"
     }
 }

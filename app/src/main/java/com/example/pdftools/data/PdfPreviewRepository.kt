@@ -3,6 +3,10 @@ package com.example.pdftools.data
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Matrix
+import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.util.LruCache
 import com.tom_roush.pdfbox.pdmodel.PDDocument
@@ -14,8 +18,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.roundToInt
 
 @Singleton
 class PdfPreviewRepository @Inject constructor() {
@@ -88,7 +94,7 @@ class PdfPreviewRepository @Inject constructor() {
     suspend fun renderPage(context: Context, uri: Uri, pageIndex: Int, width: Int): Bitmap {
         val targetWidth = width.coerceAtLeast(1)
         val fileKey = getCacheKey(context, uri)
-        val cacheKey = "$fileKey#$pageIndex@$targetWidth"
+        val cacheKey = "opaque-v2#$fileKey#$pageIndex@$targetWidth"
 
         synchronized(bitmapCache) {
             bitmapCache.get(cacheKey)?.let { return it }
@@ -113,30 +119,90 @@ class PdfPreviewRepository @Inject constructor() {
         }
 
         return withContext(Dispatchers.IO) {
-            context.contentResolver.openInputStream(uri)?.use { input ->
-                PDDocument.load(input).use { doc ->
-                    require(pageIndex in 0 until doc.numberOfPages) {
-                        "Page ${pageIndex + 1} is outside this PDF."
-                    }
-                    val pageWidth = doc.getPage(pageIndex).cropBox.width.coerceAtLeast(1f)
-                    val scale = targetWidth / pageWidth
-                    val bitmap = PDFRenderer(doc).renderImage(pageIndex, scale, ImageType.ARGB)
-
-                    runCatching {
-                        if (!thumbnailDir.exists()) {
-                            thumbnailDir.mkdirs()
+            val bitmap = renderPlatformPreview(context, uri, pageIndex, targetWidth)
+                ?: context.contentResolver.openInputStream(uri)?.use { input ->
+                    PDDocument.load(input).use { doc ->
+                        require(pageIndex in 0 until doc.numberOfPages) {
+                            "Page ${pageIndex + 1} is outside this PDF."
                         }
-                        FileOutputStream(cacheFile).use { out ->
-                            bitmap.compress(Bitmap.CompressFormat.JPEG, 85, out)
-                        }
+                        renderOpaquePreview(doc, pageIndex, targetWidth)
                     }
+                } ?: throw IllegalArgumentException("Unable to render PDF preview.")
 
-                    synchronized(bitmapCache) {
-                        bitmapCache.put(cacheKey, bitmap)
+            runCatching {
+                thumbnailDir.mkdirs()
+                val temporaryFile = File.createTempFile("thumbnail_", ".tmp", thumbnailDir)
+                try {
+                    val saved = FileOutputStream(temporaryFile).use { out ->
+                        bitmap.compress(Bitmap.CompressFormat.JPEG, 85, out)
                     }
-                    bitmap
+                    if (saved) temporaryFile.renameTo(cacheFile)
+                } finally {
+                    temporaryFile.delete()
                 }
-            } ?: throw IllegalArgumentException("Unable to render PDF preview.")
+            }
+
+            synchronized(bitmapCache) {
+                bitmapCache.put(cacheKey, bitmap)
+            }
+            bitmap
+        }
+    }
+
+    private fun renderPlatformPreview(
+        context: Context, uri: Uri, pageIndex: Int, targetWidth: Int
+    ): Bitmap? {
+        return try {
+            val descriptor = context.contentResolver.openFileDescriptor(uri, "r") ?: return null
+            val renderer = try {
+                PdfRenderer(descriptor)
+            } catch (failure: Throwable) {
+                descriptor.close()
+                throw failure
+            }
+            renderer.use {
+                it.openPage(pageIndex).use { page ->
+                    val height = (targetWidth.toDouble() * page.height / page.width)
+                        .roundToInt().coerceAtLeast(1)
+                    val bitmap = Bitmap.createBitmap(targetWidth, height, Bitmap.Config.ARGB_8888)
+                    try {
+                        bitmap.eraseColor(Color.WHITE)
+                        val transform = Matrix().apply {
+                            setScale(targetWidth.toFloat() / page.width, height.toFloat() / page.height)
+                        }
+                        page.render(bitmap, null, transform, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                        bitmap
+                    } catch (failure: Throwable) {
+                        bitmap.recycle()
+                        throw failure
+                    }
+                }
+            }
+        } catch (_: IOException) {
+            null
+        } catch (_: IllegalArgumentException) {
+            null
+        } catch (_: SecurityException) {
+            null
+        } catch (_: UnsatisfiedLinkError) {
+            null
+        }
+    }
+
+    private fun renderOpaquePreview(doc: PDDocument, pageIndex: Int, targetWidth: Int): Bitmap {
+        val page = doc.getPage(pageIndex)
+        val crop = page.cropBox
+        val pageWidth = if (page.rotation % 180 == 0) crop.width else crop.height
+        val rendered = PDFRenderer(doc).renderImage(
+            pageIndex, targetWidth / pageWidth.coerceAtLeast(1f), ImageType.ARGB
+        )
+        try {
+            val bitmap = Bitmap.createBitmap(rendered.width, rendered.height, Bitmap.Config.ARGB_8888)
+            bitmap.eraseColor(Color.WHITE)
+            Canvas(bitmap).drawBitmap(rendered, 0f, 0f, null)
+            return bitmap
+        } finally {
+            rendered.recycle()
         }
     }
 

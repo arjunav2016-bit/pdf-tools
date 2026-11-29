@@ -2,6 +2,7 @@ package com.example.pdftools.data
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import com.example.pdftools.ui.viewmodels.HomeViewModel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -26,6 +27,14 @@ class ToolRepositoryTest {
     }
 
     @Test
+    fun toolSearchMatchesCommonPhrasesAndConversionDirection() {
+        val search = HomeViewModel(toolRepository)
+        assertEquals("compress_pdf", search.getFilteredTools("Make PDF smaller!").values.flatten().single().id)
+        assertEquals("jpg_to_pdf", search.getFilteredTools("photos to PDF").values.flatten().single().id)
+        assertEquals("pdf_to_word", search.getFilteredTools("PDF to Word").values.flatten().single().id)
+    }
+
+    @Test
     fun testAllToolsNotEmpty() {
         val tools = toolRepository.allTools
         assertTrue(tools.isNotEmpty())
@@ -34,6 +43,7 @@ class ToolRepositoryTest {
         assertTrue(ids.contains("merge_pdf"))
         assertTrue(ids.contains("split_pdf"))
         assertTrue(ids.contains("compress_pdf"))
+        assertTrue(ids.contains("reduce_image_size"))
         assertTrue(ids.contains("pdf_to_pdfa"))
         assertTrue(ids.contains("redact_pdf"))
     }
@@ -44,6 +54,11 @@ class ToolRepositoryTest {
         assertNotNull(tool)
         assertEquals("merge_pdf", tool?.id)
         assertEquals(ToolCategory.ORGANIZE_PDF, tool?.category)
+
+        val imageTool = toolRepository.getToolById("reduce_image_size")
+        assertNotNull(imageTool)
+        assertEquals("reduce_image_size", imageTool?.id)
+        assertEquals(ToolCategory.OPTIMIZE_PDF, imageTool?.category)
     }
 
     @Test

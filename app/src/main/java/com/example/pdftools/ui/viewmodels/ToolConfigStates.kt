@@ -116,7 +116,8 @@ data class RedactConfig(
 
 data class FormConfig(
     val fields: List<FormFieldInfo> = emptyList(),
-    val fieldValues: Map<String, String> = emptyMap()
+    val fieldValues: Map<String, String> = emptyMap(),
+    val placements: List<com.example.pdftools.data.FormFieldPlacement> = emptyList()
 )
 
 data class ScanConfig(
@@ -132,15 +133,21 @@ data class EditConfig(
 
 
 data class HtmlConfig(
-    val htmlContent: String = "<html><body><h1>Offline PDF Document</h1><p>Created with Android PDF Tools</p></body></html>",
+    val htmlContent: String = "",
     val inputType: String = "url", // "url", "html"
-    val url: String = "https://www.google.com",
+    val url: String = "",
     val loadJs: Boolean = true,
     val loadBackgroundGraphics: Boolean = true,
     val pageScale: Float = 1.0f,
     val captureArea: String = "whole_page", // "whole_page", "selected_area"
     val selectedAreaSelector: String = ""
-)
+) {
+    val hasInput: Boolean
+        get() = when (inputType) {
+            "url" -> url.isNotBlank()
+            else -> htmlContent.isNotBlank()
+        }
+}
 
 data class OcrConfig(
     val ocrResultText: String = "",
@@ -153,7 +160,8 @@ data class CompareConfig(
     val comparisonMode: String = "side_by_side", // "side_by_side", "highlight_differences"
     val compareText: Boolean = true,
     val compareVisual: Boolean = true,
-    val diffLines: List<DiffLine> = emptyList()
+    val diffLines: List<DiffLine> = emptyList(),
+    val visualDifferences: List<Int> = emptyList()
 )
 
 data class PdfaConfig(
@@ -222,4 +230,25 @@ data class PdfToPptConfig(
     val includeNotes: Boolean = false,
     val runOcr: Boolean = true,
     val exportFormat: String = "pptx"
+)
+
+data class PdfToMarkdownConfig(
+    val runOcr: Boolean = true,
+    val includePageBorders: Boolean = true,
+    val exportFormat: String = "md"
+)
+
+enum class ImageCompressPreset {
+    LOW,        // ~85% quality, 1.0x scale (High Quality, Light Compression)
+    RECOMMENDED,// ~70% quality, 0.85x scale (Balanced, ~50% savings)
+    EXTREME     // ~45% quality, 0.65x scale (Maximum Compression, ~75% savings)
+}
+
+data class ReduceImageSizeConfig(
+    val preset: ImageCompressPreset = ImageCompressPreset.RECOMMENDED,
+    val isCustomMode: Boolean = false,
+    val quality: Int = 70, // 10..100
+    val resizeScale: Float = 1.0f, // 1.0f, 0.75f, 0.50f, 0.25f
+    val targetSizeKb: Int? = null, // null for quality mode, or 100, 200, 500, 1024, 2048
+    val outputFormat: String = "original" // "original", "jpg", "webp", "png"
 )

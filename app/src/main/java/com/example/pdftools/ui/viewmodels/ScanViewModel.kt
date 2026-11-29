@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.pdftools.data.PdfProcessor
+import com.example.pdftools.data.PdfPreviewRepository
 import com.example.pdftools.data.RecentFilesRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
@@ -50,8 +51,12 @@ sealed interface ScanFlowState {
 @HiltViewModel
 class ScanViewModel @Inject constructor(
     private val pdfProcessor: PdfProcessor,
-    private val recentFilesRepository: RecentFilesRepository
+    private val recentFilesRepository: RecentFilesRepository,
+    private val previewRepository: PdfPreviewRepository
 ) : ViewModel() {
+
+    suspend fun renderPage(context: Context, uri: Uri, index: Int, width: Int) =
+        previewRepository.renderPage(context, uri, index, width)
 
     // Flow state machine
     private val _flowState = MutableStateFlow<ScanFlowState>(ScanFlowState.Launcher)

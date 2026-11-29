@@ -179,7 +179,7 @@ fun RedactToolConfig(
                     modifier = Modifier.size(22.dp)
                 )
                 Text(
-                    text = "Redaction is permanent. Removed content cannot be recovered from the exported PDF.",
+                    text = "Redaction applies to the selected page. Review the exported PDF before sharing it.",
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.SemiBold,
                     color = warningColor
@@ -193,8 +193,8 @@ fun RedactToolConfig(
             totalPages = totalPages,
             x = config.x,
             y = config.y,
-            width = config.width,
-            height = config.height,
+            width = if (config.redactionMode == "area_selection") config.width else 0f,
+            height = if (config.redactionMode == "area_selection") config.height else 0f,
             style = config.redactionStyle,
             accentColor = accentColor,
             viewModel = viewModel
@@ -203,7 +203,7 @@ fun RedactToolConfig(
         RedactionSummaryCard(
             textQuery = config.textToRedact,
             mode = config.redactionMode,
-            hasManualArea = config.width > 0f && config.height > 0f,
+            hasManualArea = config.redactionMode == "area_selection" && config.width > 0f && config.height > 0f,
             sanitizeMetadata = config.sanitizeMetadata,
             accentColor = accentColor
         )
@@ -254,11 +254,22 @@ fun RedactToolConfig(
                     )
                 }
 
+                if (totalPages > 1) {
+                    RedactionSlider(
+                        label = "Page",
+                        valueText = "${config.pageIndex + 1} of $totalPages",
+                        value = config.pageIndex.toFloat().coerceIn(0f, (totalPages - 1).toFloat()),
+                        onValueChange = { viewModel.redactConfig.value = config.copy(pageIndex = it.toInt()) },
+                        valueRange = 0f..(totalPages - 1).toFloat(),
+                        steps = (totalPages - 2).coerceAtLeast(0),
+                        accentColor = accentColor
+                    )
+                }
                 if (config.redactionMode == "text_search") {
                     OutlinedTextField(
                         value = config.textToRedact,
                         onValueChange = { viewModel.redactConfig.value = config.copy(textToRedact = it) },
-                        label = { Text("Sensitive text to find") },
+                        label = { Text("Text to find on this page") },
                         placeholder = { Text("Email, SSN, client ID, or exact phrase") },
                         singleLine = true,
                         leadingIcon = {
@@ -278,19 +289,6 @@ fun RedactToolConfig(
                         modifier = Modifier.fillMaxWidth()
                     )
                 } else {
-                    if (totalPages > 1) {
-                        RedactionSlider(
-                            label = "Page",
-                            valueText = "${config.pageIndex + 1} of $totalPages",
-                            value = config.pageIndex.toFloat(),
-                            onValueChange = {
-                                viewModel.redactConfig.value = config.copy(pageIndex = it.toInt())
-                            },
-                            valueRange = 0f..(totalPages - 1).toFloat(),
-                            steps = if (totalPages > 2) totalPages - 2 else 0,
-                            accentColor = accentColor
-                        )
-                    }
                     RedactionSlider(
                         label = "X Position",
                         valueText = "${config.x.toInt()} pt",
@@ -383,7 +381,7 @@ fun RedactToolConfig(
                             color = primaryText
                         )
                         Text(
-                            text = "Remove author names, hidden data, comments, and layers.",
+                            text = "Remove document and page metadata, such as author names.",
                             style = MaterialTheme.typography.bodySmall,
                             color = secondaryText
                         )
@@ -644,7 +642,7 @@ private fun RedactionPreviewCard(
                         .width(230.dp)
                         .height(320.dp)
                         .clip(RoundedCornerShape(6.dp))
-                        .background(Color.White)
+                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
                         .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(6.dp))
                 ) {
                     if (selectedFile != null) {
@@ -660,13 +658,9 @@ private fun RedactionPreviewCard(
                         SimulatedDocumentLines()
                     }
 
-                    RedactionOverlayBox(
-                        x = x,
-                        y = y,
-                        width = width,
-                        height = height,
-                        style = style
-                    )
+                    if (width > 0f && height > 0f) {
+                        RedactionOverlayBox(x, y, width, height, style)
+                    }
                 }
             }
         }
@@ -758,7 +752,7 @@ private fun RedactionSummaryCard(
     sanitizeMetadata: Boolean,
     accentColor: Color
 ) {
-    val textRules = if (textQuery.isBlank()) 0 else 1
+    val textRules = if (mode == "text_search" && textQuery.isNotBlank()) 1 else 0
     val manualAreas = if (hasManualArea) 1 else 0
     Card(
         modifier = Modifier.fillMaxWidth(),

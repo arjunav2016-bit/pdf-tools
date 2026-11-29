@@ -8,18 +8,31 @@ import com.example.pdftools.R
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.PDPage
 import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
+import com.tom_roush.pdfbox.pdmodel.PDResources
+import com.tom_roush.pdfbox.pdmodel.graphics.form.PDFormXObject
 import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
 import com.tom_roush.pdfbox.pdmodel.graphics.image.JPEGFactory
+import com.tom_roush.pdfbox.pdmodel.graphics.image.PDImageXObject
+import com.tom_roush.pdfbox.pdmodel.graphics.color.PDDeviceGray
+import com.tom_roush.pdfbox.pdmodel.graphics.color.PDDeviceRGB
+import com.tom_roush.pdfbox.cos.COSDictionary
+import com.tom_roush.pdfbox.cos.COSName
 import com.tom_roush.pdfbox.rendering.PDFRenderer
 import com.tom_roush.pdfbox.rendering.ImageType
 import com.tom_roush.pdfbox.pdmodel.font.PDType1Font
 import com.tom_roush.pdfbox.pdmodel.graphics.state.PDExtendedGraphicsState
+import com.tom_roush.pdfbox.pdmodel.interactive.annotation.PDAnnotationLink
 import com.tom_roush.pdfbox.text.PDFTextStripper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.GregorianCalendar
 
+import android.graphics.Matrix
+import android.media.ExifInterface
+import java.io.ByteArrayOutputStream
+import java.util.Locale
+import kotlin.math.roundToInt
 import com.example.pdftools.utils.PageRangeUtils
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -33,7 +46,7 @@ import kotlinx.coroutines.ensureActive
 class OptimizeProcessor @Inject constructor() {
 
     /**
-     * Compresses a PDF file by rendering pages to compressed JPEGs and repackaging.
+     * Recompresses suitable image resources while preserving the PDF pages and text.
      * Returns the Uri of the compressed file in cache.
      */
     suspend fun compressPdf(
@@ -47,40 +60,26 @@ class OptimizeProcessor @Inject constructor() {
         val jpegQuality = quality.coerceIn(30, 100)
         
         try {
-            context.contentResolver.openInputStream(uri)?.use { input ->
+            requireNotNull(context.contentResolver.openInputStream(uri)) {
+                "Could not open the PDF."
+            }.use { input ->
                 tempInputFile.outputStream().use { output ->
                     input.copyTo(output)
                 }
             }
             
             PDDocument.load(tempInputFile).use { doc ->
-                PDDocument().use { outDoc ->
-                    val renderer = PDFRenderer(doc)
-                    for (i in 0 until doc.numberOfPages) {
-                        currentCoroutineContext().ensureActive()
-                        // Render page to bitmap at 130 DPI (perfect blend of readability and size)
-                        val bitmap = renderer.renderImageWithDPI(i, 130f, ImageType.ARGB)
-                        val page = PDPage(PDRectangle(bitmap.width.toFloat(), bitmap.height.toFloat()))
-                        outDoc.addPage(page)
-                        
-                        val tempImgFile = File.createTempFile("compress_page_", ".jpg", context.cacheDir)
-                        try {
-                            tempImgFile.outputStream().use { outStream ->
-                                bitmap.compress(Bitmap.CompressFormat.JPEG, jpegQuality, outStream)
-                            }
-                            
-                            val pdImage = JPEGFactory.createFromStream(outDoc, tempImgFile.inputStream())
-                            PDPageContentStream(outDoc, page).use { contentStream ->
-                                contentStream.drawImage(pdImage, 0f, 0f, bitmap.width.toFloat(), bitmap.height.toFloat())
-                            }
-                        } finally {
-                            tempImgFile.delete()
-                            bitmap.recycle()
-                        }
-                        onProgress?.invoke((i + 1f) / doc.numberOfPages.coerceAtLeast(1))
-                    }
-                    outDoc.save(outputFile)
+                require(!doc.isEncrypted) { "Unlock the PDF before compressing it." }
+                val visited = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<COSDictionary, Boolean>())
+                for ((index, page) in doc.pages.withIndex()) {
+                    currentCoroutineContext().ensureActive()
+                    compressPageImages(doc, page.resources, jpegQuality / 100f, visited)
+                    onProgress?.invoke((index + 1f) / doc.numberOfPages)
                 }
+                doc.save(outputFile)
+            }
+            if (outputFile.length() >= tempInputFile.length()) {
+                tempInputFile.copyTo(outputFile, overwrite = true)
             }
             Uri.fromFile(outputFile)
         } catch (e: Exception) {
@@ -88,6 +87,39 @@ class OptimizeProcessor @Inject constructor() {
             throw e
         } finally {
             tempInputFile.delete()
+        }
+    }
+
+    private suspend fun compressPageImages(
+        document: PDDocument,
+        resources: PDResources?,
+        quality: Float,
+        visited: MutableSet<COSDictionary>
+    ) {
+        if (resources == null || !visited.add(resources.cosObject)) return
+        for (name in resources.xObjectNames.toList()) {
+            currentCoroutineContext().ensureActive()
+            when (val image = resources.getXObject(name)) {
+                is PDFormXObject -> compressPageImages(document, image.resources, quality, visited)
+                is PDImageXObject -> {
+                    val data = image.cosObject
+                    if (image.isStencil || image.bitsPerComponent != 8 ||
+                        data.containsKey(COSName.MASK) || data.containsKey(COSName.SMASK) ||
+                        image.width.toLong() * image.height > 16_000_000L ||
+                        image.colorSpace !in listOf(PDDeviceRGB.INSTANCE, PDDeviceGray.INSTANCE)
+                    ) continue
+
+                    val bitmap = image.image ?: continue
+                    try {
+                        val replacement = JPEGFactory.createFromImage(document, bitmap, quality)
+                        if (replacement.cosObject.length < data.length) {
+                            resources.put(name, replacement)
+                        }
+                    } finally {
+                        bitmap.recycle()
+                    }
+                }
+            }
         }
     }
 
@@ -211,7 +243,7 @@ class OptimizeProcessor @Inject constructor() {
     }
 
     /**
-     * Converts standard PDF into archive-grade PDF/A-1b or PDF/A-2b by injecting compliance XMP metadata 
+     * Prepares a PDF/A candidate with identification metadata and optional preflight checks.
      * and output intent schemas.
      */
     suspend fun convertToPdfA(
@@ -226,7 +258,7 @@ class OptimizeProcessor @Inject constructor() {
         subject: String = ""
     ): Uri = withContext(Dispatchers.IO) {
         val tempInputFile = File.createTempFile("pdfa_input_", ".pdf", context.cacheDir)
-        val outputFile = File(context.cacheDir, "Archived_${System.currentTimeMillis()}.pdf")
+        val outputFile = File(context.cacheDir, "PdfA_Candidate_${System.currentTimeMillis()}.pdf")
         
         try {
             context.contentResolver.openInputStream(uri)?.use { input ->
@@ -237,6 +269,14 @@ class OptimizeProcessor @Inject constructor() {
             
             PDDocument.load(tempInputFile).use { doc ->
                 val catalog = doc.documentCatalog
+                if (embedFonts) {
+                    val visited = java.util.Collections.newSetFromMap(
+                        java.util.IdentityHashMap<com.tom_roush.pdfbox.cos.COSDictionary, Boolean>()
+                    )
+                    for (page in doc.pages) {
+                        checkEmbeddedFonts(page.resources, visited)
+                    }
+                }
                 
                 // 1. Inject sRGB Output Intent
                 if (convertSrgb) {
@@ -247,7 +287,7 @@ class OptimizeProcessor @Inject constructor() {
                     outputIntent.outputCondition = "sRGB IEC61966-2.1"
                     outputIntent.outputConditionIdentifier = "sRGB IEC61966-2.1"
                     outputIntent.registryName = "http://www.color.org"
-                    catalog.addOutputIntent(outputIntent)
+                    catalog.outputIntents = listOf(outputIntent)
                 }
 
                 // 2. Compliance check: Remove Transparent Objects
@@ -299,17 +339,31 @@ class OptimizeProcessor @Inject constructor() {
                 }
                 val conformance = "B" // Basic conformance
                 
-                val xmpTitle = title.ifEmpty { documentInfo.title ?: "Archived PDF" }
-                val xmpAuthor = author.ifEmpty { documentInfo.author ?: "" }
-                val xmpSubject = subject.ifEmpty { documentInfo.subject ?: "" }
+                val xmpTitle = android.text.TextUtils.htmlEncode(documentInfo.title ?: "Archived PDF")
+                val xmpAuthor = android.text.TextUtils.htmlEncode(documentInfo.author.orEmpty())
+                val xmpSubject = android.text.TextUtils.htmlEncode(documentInfo.subject.orEmpty())
+                val xmpCreator = android.text.TextUtils.htmlEncode(documentInfo.creator.orEmpty())
+                val xmpProducer = android.text.TextUtils.htmlEncode(documentInfo.producer.orEmpty())
+                val xmpKeywords = android.text.TextUtils.htmlEncode(documentInfo.keywords.orEmpty())
+                val creationDate = documentInfo.creationDate.toInstant()
+                val modificationDate = documentInfo.modificationDate?.toInstant()
                 
                 val xmp = """
-                    <?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?>
+                    <?xpacket begin="${'\uFEFF'}" id="W5M0MpCehiHzreSzNTczkc9d"?>
                     <x:xmpmeta xmlns:x="adobe:ns:meta/">
                       <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
                         <rdf:Description rdf:about="" xmlns:pdfaid="http://www.aiim.org/pdfa/ns/id/">
                           <pdfaid:part>$part</pdfaid:part>
                           <pdfaid:conformance>$conformance</pdfaid:conformance>
+                        </rdf:Description>
+                        <rdf:Description rdf:about=""
+                            xmlns:xmp="http://ns.adobe.com/xap/1.0/"
+                            xmlns:pdf="http://ns.adobe.com/pdf/1.3/">
+                          <xmp:CreatorTool>$xmpCreator</xmp:CreatorTool>
+                          <xmp:CreateDate>$creationDate</xmp:CreateDate>
+                          ${if (modificationDate != null) "<xmp:ModifyDate>$modificationDate</xmp:ModifyDate>" else ""}
+                          ${if (xmpProducer.isNotEmpty()) "<pdf:Producer>$xmpProducer</pdf:Producer>" else ""}
+                          ${if (xmpKeywords.isNotEmpty()) "<pdf:Keywords>$xmpKeywords</pdf:Keywords>" else ""}
                         </rdf:Description>
                         <rdf:Description rdf:about="" xmlns:dc="http://purl.org/dc/elements/1.1/">
                           <dc:title>
@@ -339,7 +393,23 @@ class OptimizeProcessor @Inject constructor() {
                 
                 metadata.importXMPMetadata(xmp.toByteArray(Charsets.UTF_8))
                 catalog.metadata = metadata
-                
+
+                if (conformanceLevel == "pdfa_1b") {
+                    // PDF/A-1 uses PDF 1.4 and a classic cross-reference table.
+                    doc.document.version = 1.4f
+                    doc.document.setIsXRefStream(false)
+                    catalog.cosObject.removeItem(COSName.VERSION)
+
+                    // Make visible links printable without exposing intentionally hidden links.
+                    for (page in doc.pages) {
+                        for (link in page.annotations.filterIsInstance<PDAnnotationLink>()) {
+                            if (!link.isHidden && !link.isInvisible && !link.isNoView) {
+                                link.isPrinted = true
+                            }
+                        }
+                    }
+                }
+
                 doc.save(outputFile)
             }
             Uri.fromFile(outputFile)
@@ -348,6 +418,220 @@ class OptimizeProcessor @Inject constructor() {
             throw e
         } finally {
             tempInputFile.delete()
+        }
+    }
+
+    private fun checkEmbeddedFonts(
+        resources: PDResources?,
+        visited: MutableSet<com.tom_roush.pdfbox.cos.COSDictionary>
+    ) {
+        if (resources == null || !visited.add(resources.cosObject)) return
+        for (name in resources.fontNames) {
+            val font = resources.getFont(name)
+            require(font?.isEmbedded == true) {
+                "The PDF uses an unembedded font (${font?.name ?: name.name}). Export it with embedded fonts first."
+            }
+        }
+        for (name in resources.xObjectNames) {
+            val form = resources.getXObject(name) as? PDFormXObject
+            if (form != null) checkEmbeddedFonts(form.resources, visited)
+        }
+    }
+
+    /**
+     * Compresses and resizes image files to reduce their file size while preserving visual quality.
+     * Supports quality control, resolution downscaling, target file size (KB), and format selection.
+     */
+    suspend fun reduceImageSize(
+        context: Context,
+        uris: List<Uri>,
+        quality: Int = 70,
+        targetSizeKb: Int? = null,
+        resizeScale: Float = 1.0f,
+        outputFormat: String = "original",
+        onProgress: ((Float) -> Unit)? = null
+    ): List<Uri> = withContext(Dispatchers.IO) {
+        val outputs = mutableListOf<File>()
+        require(uris.isNotEmpty()) { "Select at least one image." }
+        val total = uris.size
+
+        var complete = false
+        try {
+            for ((index, uri) in uris.withIndex()) {
+                currentCoroutineContext().ensureActive()
+
+                // 1. Determine input format & EXIF orientation
+                var mimeType = context.contentResolver.getType(uri)
+                if (mimeType == null) {
+                    val path = uri.path?.lowercase(Locale.ROOT) ?: ""
+                    mimeType = when {
+                        path.endsWith(".png") -> "image/png"
+                        path.endsWith(".webp") -> "image/webp"
+                        else -> "image/jpeg"
+                    }
+                }
+
+                var rotationDegrees = 0
+                try {
+                    context.contentResolver.openInputStream(uri)?.use { stream ->
+                        val exif = ExifInterface(stream)
+                        rotationDegrees = when (exif.getAttributeInt(
+                            ExifInterface.TAG_ORIENTATION,
+                            ExifInterface.ORIENTATION_NORMAL
+                        )) {
+                            ExifInterface.ORIENTATION_ROTATE_90 -> 90
+                            ExifInterface.ORIENTATION_ROTATE_180 -> 180
+                            ExifInterface.ORIENTATION_ROTATE_270 -> 270
+                            else -> 0
+                        }
+                    }
+                } catch (_: Throwable) {
+                    // Ignore EXIF errors for non-JPEG or streams without EXIF
+                }
+
+                // 2. Decode original bitmap bounds
+                val boundsOptions = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                context.contentResolver.openInputStream(uri)?.use { stream ->
+                    BitmapFactory.decodeStream(stream, null, boundsOptions)
+                }
+
+                val origWidth = boundsOptions.outWidth
+                val origHeight = boundsOptions.outHeight
+                if (origWidth <= 0 || origHeight <= 0) {
+                    throw IllegalArgumentException("Image ${index + 1} is unreadable or unsupported.")
+                }
+
+                // Protect against out-of-memory for extreme resolution images
+                val maxDimension = maxOf(origWidth, origHeight)
+                var sampleSize = 1
+                while (maxDimension / (sampleSize * 2) >= 4096) {
+                    sampleSize *= 2
+                }
+
+                val decodeOptions = BitmapFactory.Options().apply {
+                    inSampleSize = sampleSize
+                    inPreferredConfig = Bitmap.Config.ARGB_8888
+                }
+
+                val rawBitmap = context.contentResolver.openInputStream(uri)?.use { stream ->
+                    BitmapFactory.decodeStream(stream, null, decodeOptions)
+                } ?: throw IllegalArgumentException("Could not decode image ${index + 1}.")
+
+                // 3. Apply EXIF orientation
+                val orientedBitmap = if (rotationDegrees != 0) {
+                    val matrix = Matrix().apply { postRotate(rotationDegrees.toFloat()) }
+                    val rotated = Bitmap.createBitmap(rawBitmap, 0, 0, rawBitmap.width, rawBitmap.height, matrix, true)
+                    if (rotated != rawBitmap) rawBitmap.recycle()
+                    rotated
+                } else {
+                    rawBitmap
+                }
+
+                // 4. Apply resize scale
+                val targetScale = resizeScale.coerceIn(0.1f, 1.0f)
+                val targetW = (orientedBitmap.width * targetScale).roundToInt().coerceAtLeast(1)
+                val targetH = (orientedBitmap.height * targetScale).roundToInt().coerceAtLeast(1)
+
+                val scaledBitmap = if (targetW != orientedBitmap.width || targetH != orientedBitmap.height) {
+                    Bitmap.createScaledBitmap(orientedBitmap, targetW, targetH, true).also {
+                        if (it != orientedBitmap) orientedBitmap.recycle()
+                    }
+                } else {
+                    orientedBitmap
+                }
+
+                // 5. Determine output format & extension
+                val (compressFormat, ext) = when (outputFormat.lowercase(Locale.ROOT)) {
+                    "jpg", "jpeg" -> Bitmap.CompressFormat.JPEG to "jpg"
+                    "webp" -> {
+                        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                            Bitmap.CompressFormat.WEBP_LOSSY to "webp"
+                        } else {
+                            @Suppress("DEPRECATION")
+                            Bitmap.CompressFormat.WEBP to "webp"
+                        }
+                    }
+                    "png" -> Bitmap.CompressFormat.PNG to "png"
+                    else -> {
+                        // "original"
+                        when {
+                            mimeType.contains("png") -> Bitmap.CompressFormat.PNG to "png"
+                            mimeType.contains("webp") -> {
+                                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                                    Bitmap.CompressFormat.WEBP_LOSSY to "webp"
+                                } else {
+                                    @Suppress("DEPRECATION")
+                                    Bitmap.CompressFormat.WEBP to "webp"
+                                }
+                            }
+                            else -> Bitmap.CompressFormat.JPEG to "jpg"
+                        }
+                    }
+                }
+
+                // 6. Compress with quality or target size
+                val outputFile = File.createTempFile("Reduced_${index + 1}_", ".$ext", context.cacheDir)
+                outputs.add(outputFile)
+                val targetBytes = targetSizeKb?.let { it * 1024L }
+
+                try {
+                    if (targetBytes != null && compressFormat != Bitmap.CompressFormat.PNG) {
+                        var currentQuality = 90
+                        val currentWorkingBitmap = scaledBitmap
+                        var bestBytes: ByteArray? = null
+
+                        while (currentQuality >= 10) {
+                            val baos = ByteArrayOutputStream()
+                            check(currentWorkingBitmap.compress(compressFormat, currentQuality, baos)) { "Could not encode image ${index + 1}." }
+                            val bytes = baos.toByteArray()
+                            bestBytes = bytes
+                            if (bytes.size <= targetBytes) {
+                                break
+                            }
+                            currentQuality -= 15
+                        }
+
+                        // If still exceeding target size at quality 10, downscale resolution progressively
+                        if (bestBytes != null && bestBytes.size > targetBytes) {
+                            var downscaleFactor = 0.8f
+                            while (downscaleFactor >= 0.25f) {
+                                val nw = (currentWorkingBitmap.width * downscaleFactor).roundToInt().coerceAtLeast(1)
+                                val nh = (currentWorkingBitmap.height * downscaleFactor).roundToInt().coerceAtLeast(1)
+                                val downscaled = Bitmap.createScaledBitmap(currentWorkingBitmap, nw, nh, true)
+                                val baos = ByteArrayOutputStream()
+                                check(downscaled.compress(compressFormat, 25, baos)) { "Could not encode image ${index + 1}." }
+                                val bytes = baos.toByteArray()
+                                if (downscaled !== currentWorkingBitmap) downscaled.recycle()
+                                bestBytes = bytes
+                                if (bytes.size <= targetBytes) {
+                                    break
+                                }
+                                downscaleFactor -= 0.2f
+                            }
+                        }
+
+                        outputFile.outputStream().use { fos ->
+                            fos.write(bestBytes ?: ByteArray(0))
+                        }
+                    } else {
+                        val q = quality.coerceIn(10, 100)
+                        outputFile.outputStream().use { fos ->
+                            check(scaledBitmap.compress(compressFormat, q, fos)) { "Could not encode image ${index + 1}." }
+                        }
+                    }
+
+                    check(outputFile.length() > 0L) { "Could not encode image ${index + 1}." }
+                } finally {
+                    scaledBitmap.recycle()
+                }
+
+                onProgress?.invoke((index + 1f) / total)
+            }
+
+            complete = true
+            outputs.map(Uri::fromFile)
+        } finally {
+            if (!complete) outputs.forEach { it.delete() }
         }
     }
 }

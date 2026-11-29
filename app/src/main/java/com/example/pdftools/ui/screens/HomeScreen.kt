@@ -10,6 +10,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.CallSplit
 import androidx.compose.material.icons.automirrored.filled.RotateRight
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.History
@@ -48,13 +49,16 @@ import kotlinx.coroutines.delay
 fun HomeScreen(
     onToolClick: (PdfTool) -> Unit,
     onViewAllClick: () -> Unit,
+    onBrowseTools: () -> Unit,
     onSettingsClick: () -> Unit,
     modifier: Modifier = Modifier,
     viewModel: HomeViewModel = hiltViewModel(),
     recentViewModel: RecentViewModel = hiltViewModel()
 ) {
-    val context = LocalContext.current
     val recents by recentViewModel.recents.collectAsState()
+    val query by viewModel.searchQuery.collectAsState()
+    val focus = androidx.compose.ui.platform.LocalFocusManager.current
+    val results = remember(query) { viewModel.getFilteredTools(query).values.flatten() }
     var showRecentSkeleton by remember { mutableStateOf(true) }
 
     LaunchedEffect(Unit) {
@@ -64,7 +68,7 @@ fun HomeScreen(
 
     // Grab the tools we need
     val mergeTool = remember { viewModel.allTools.find { it.id == "merge_pdf" } }
-    val editTool = remember { viewModel.allTools.find { it.id == "edit_pdf" } }
+    val splitTool = remember { viewModel.allTools.find { it.id == "split_pdf" } }
     val compressTool = remember { viewModel.allTools.find { it.id == "compress_pdf" } }
     val scanTool = remember { viewModel.allTools.find { it.id == "scan_to_pdf" } }
     val organizeTool = remember { viewModel.allTools.find { it.id == "organize_pdf" } }
@@ -90,16 +94,41 @@ fun HomeScreen(
         ) {
             // 1. Search Bar
             item {
-                SearchPillBar()
+                ToolSearchField(query, viewModel::updateSearchQuery)
+            }
+
+            if (query.isNotBlank()) {
+                if (results.isEmpty()) {
+                    item { Text("No tools match your search.", style = MaterialTheme.typography.bodyMedium) }
+                }
+                itemsIndexed(results, key = { _, tool -> tool.id }) { _, tool ->
+                    Card(
+                        onClick = {
+                            focus.clearFocus()
+                            onToolClick(tool)
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
+                    ) {
+                        ListItem(
+                            headlineContent = { Text(tool.name) },
+                            supportingContent = { Text(tool.description) },
+                            leadingContent = { Icon(tool.icon, contentDescription = null) },
+                            colors = ListItemDefaults.colors(containerColor = Color.Transparent)
+                        )
+                    }
+                }
+                return@LazyColumn
             }
 
             // 2. Quick Actions
             item {
                 QuickActionsSection(
                     onMergeClick = { mergeTool?.let(onToolClick) },
-                    onEditClick = { editTool?.let(onToolClick) },
+                    onSplitClick = { splitTool?.let(onToolClick) },
                     onCompressClick = { compressTool?.let(onToolClick) },
-                    onScanClick = { scanTool?.let(onToolClick) }
+                    onScanClick = { scanTool?.let(onToolClick) },
+                    onBrowseTools = onBrowseTools
                 )
             }
 
@@ -149,9 +178,6 @@ fun HomeScreen(
                         tool = recentViewModel.getToolById(recent.toolId),
                         onOpen = { recentViewModel.deleteRecent(recent.id); recentViewModel.insertRecent(recent) }, // update timestamp on open
                         onDelete = { recentViewModel.deleteRecent(recent.id) },
-                        onShare = {
-                            Toast.makeText(context, "Sharing: ${recent.fileName}", Toast.LENGTH_SHORT).show()
-                        },
                         modifier = Modifier.staggeredFadeIn(index + 4)
                     )
                 }
@@ -263,51 +289,44 @@ private fun HomeTopAppBar(
 }
 
 @Composable
-private fun SearchPillBar() {
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(48.dp)
-            .clip(RoundedCornerShape(24.dp))
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-            .padding(horizontal = 16.dp),
-        contentAlignment = Alignment.CenterStart
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Icon(
-                imageVector = Icons.Filled.Search,
-                contentDescription = "Search",
-                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                modifier = Modifier.size(20.dp)
-            )
-            Text(
-                text = "Search documents, tools, files...",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
-            )
-        }
-    }
+private fun ToolSearchField(query: String, onQueryChange: (String) -> Unit) {
+    OutlinedTextField(
+        value = query,
+        onValueChange = onQueryChange,
+        label = { Text("Search tools") },
+        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+        trailingIcon = {
+            if (query.isNotEmpty()) {
+                IconButton(onClick = { onQueryChange("") }) {
+                    Icon(Icons.Filled.Close, contentDescription = "Clear search")
+                }
+            }
+        },
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp)
+    )
 }
 
 @Composable
 private fun QuickActionsSection(
     onMergeClick: () -> Unit,
-    onEditClick: () -> Unit,
+    onSplitClick: () -> Unit,
     onCompressClick: () -> Unit,
-    onScanClick: () -> Unit
+    onScanClick: () -> Unit,
+    onBrowseTools: () -> Unit
 ) {
     val isDark = LocalDarkTheme.current
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(
-            text = "Quick Actions",
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onBackground
-        )
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("Quick Actions", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            TextButton(onClick = onBrowseTools) { Text("All tools") }
+        }
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween
@@ -324,15 +343,12 @@ private fun QuickActionsSection(
                 modifier = Modifier.staggeredFadeIn(0)
             )
 
-            // Edit - Edit category
-            val editAccent = if (isDark) ToolCategory.EDIT_PDF.darkAccentColor else ToolCategory.EDIT_PDF.accentColor
-            val editContainer = if (isDark) ToolCategory.EDIT_PDF.darkContainerColor else ToolCategory.EDIT_PDF.containerColor
             QuickActionItem(
-                label = "Edit",
-                icon = Icons.Filled.Edit,
-                bgColor = editContainer,
-                iconColor = editAccent,
-                onClick = onEditClick,
+                label = "Split",
+                icon = Icons.AutoMirrored.Filled.CallSplit,
+                bgColor = organizeContainer,
+                iconColor = organizeAccent,
+                onClick = onSplitClick,
                 modifier = Modifier.staggeredFadeIn(1)
             )
 
@@ -371,7 +387,7 @@ private fun QuickActionItem(
     modifier: Modifier = Modifier
 ) {
     Column(
-        modifier = modifier,
+        modifier = modifier.clip(RoundedCornerShape(16.dp)).clickable(onClick = onClick),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
@@ -379,13 +395,12 @@ private fun QuickActionItem(
             modifier = Modifier
                 .size(60.dp)
                 .clip(RoundedCornerShape(16.dp))
-                .background(bgColor)
-                .clickable(onClick = onClick),
+                .background(bgColor),
             contentAlignment = Alignment.Center
         ) {
             Icon(
                 imageVector = icon,
-                contentDescription = label,
+                contentDescription = null,
                 tint = iconColor,
                 modifier = Modifier.size(24.dp)
             )
@@ -405,7 +420,6 @@ private fun RecentDocumentItem(
     tool: PdfTool?,
     onOpen: () -> Unit,
     onDelete: () -> Unit,
-    onShare: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -413,6 +427,7 @@ private fun RecentDocumentItem(
 
     val formattedDate = rememberFormattedDate(recent.timestamp)
     val sizeStr = rememberFileSize(recent.filePath, context)
+    val available by rememberRecentFileAvailable(recent.filePath)
 
     // Use theme-aware PDF icon colors
     val isDark = LocalDarkTheme.current
@@ -422,7 +437,7 @@ private fun RecentDocumentItem(
     Card(
         modifier = modifier
             .fillMaxWidth()
-            .clickable {
+            .clickable(enabled = available == true) {
                 onOpen()
                 openFile(context, recent)
             },
@@ -469,7 +484,7 @@ private fun RecentDocumentItem(
                 )
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = "$formattedDate - $sizeStr",
+                    text = if (available == false) "File unavailable" else "$formattedDate - $sizeStr",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
                 )
@@ -490,6 +505,7 @@ private fun RecentDocumentItem(
                 ) {
                     DropdownMenuItem(
                         text = { Text("Open") },
+                        enabled = available == true,
                         onClick = {
                             showMenu = false
                             onOpen()
@@ -498,9 +514,9 @@ private fun RecentDocumentItem(
                     )
                     DropdownMenuItem(
                         text = { Text("Share") },
+                        enabled = available == true,
                         onClick = {
                             showMenu = false
-                            onShare()
                             shareFile(context, recent)
                         }
                     )

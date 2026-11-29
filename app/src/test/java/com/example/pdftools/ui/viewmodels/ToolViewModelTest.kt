@@ -4,6 +4,8 @@ import android.content.Context
 import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
 import com.example.pdftools.MainDispatcherRule
+import com.example.pdftools.data.DiffLine
+import com.example.pdftools.data.DiffType
 import com.example.pdftools.data.FavoritesRepository
 import com.example.pdftools.data.PdfPreviewRepository
 import com.example.pdftools.data.PdfProcessor
@@ -19,6 +21,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -167,29 +170,37 @@ class ToolViewModelTest {
     fun processCompressPdfMapsQualityCorrectly() = runTest {
         val input = Uri.parse("file:///tmp/input.pdf")
         val output = Uri.parse("file:///tmp/output.pdf")
-        viewModel.addFiles(listOf(input))
 
         whenever(preferencesRepository.preferences).thenReturn(flowOf(UserPreferences(compressionQuality = 40)))
 
         whenever(pdfProcessor.compressPdf(
             context = org.mockito.kotlin.eq(context),
             uri = org.mockito.kotlin.eq(input),
-            quality = org.mockito.kotlin.eq(40),
+            quality = org.mockito.kotlin.any(),
             onProgress = org.mockito.kotlin.anyOrNull()
         )).thenReturn(output)
 
-        viewModel.compressConfig.value = CompressConfig(tier = CompressTier.EXTREME)
-        viewModel.process("compress_pdf", context)
-
-        mainDispatcherRule.dispatcher.scheduler.advanceUntilIdle()
-
-        assertEquals(ToolUiState.Success(listOf(output)), viewModel.uiState.value)
-        verify(pdfProcessor).compressPdf(
-            context = org.mockito.kotlin.eq(context),
-            uri = org.mockito.kotlin.eq(input),
-            quality = org.mockito.kotlin.eq(40),
-            onProgress = org.mockito.kotlin.anyOrNull()
+        val expectedQuality = mapOf(
+            CompressTier.BASIC to 60,
+            CompressTier.RECOMMENDED to 40,
+            CompressTier.EXTREME to 30
         )
+        for ((tier, quality) in expectedQuality) {
+            viewModel.resetCurrentRun()
+            viewModel.addFiles(listOf(input))
+            viewModel.compressConfig.value = CompressConfig(tier = tier)
+            viewModel.process("compress_pdf", context)
+
+            mainDispatcherRule.dispatcher.scheduler.advanceUntilIdle()
+
+            assertEquals(ToolUiState.Success(listOf(output)), viewModel.uiState.value)
+            verify(pdfProcessor).compressPdf(
+                context = org.mockito.kotlin.eq(context),
+                uri = org.mockito.kotlin.eq(input),
+                quality = org.mockito.kotlin.eq(quality),
+                onProgress = org.mockito.kotlin.anyOrNull()
+            )
+        }
     }
 
     @Test
@@ -201,6 +212,39 @@ class ToolViewModelTest {
         viewModel.updateSelectedFiles(listOf(second, first))
 
         assertEquals(listOf(second, first), viewModel.selectedFiles.value)
+    }
+
+    @Test
+    fun updateSelectedFilesClearsStalePageCount() = runTest {
+        val first = Uri.parse("file:///tmp/first.pdf")
+        val second = Uri.parse("file:///tmp/second.pdf")
+        whenever(previewRepository.getPageCount(context, first)).thenReturn(12)
+
+        viewModel.updateSelectedFiles(listOf(first))
+        viewModel.loadPageCount(context, first)
+        mainDispatcherRule.dispatcher.scheduler.advanceUntilIdle()
+        assertEquals(12, viewModel.pageCount.value)
+
+        viewModel.updateSelectedFiles(listOf(second))
+
+        assertNull(viewModel.pageCount.value)
+    }
+
+    @Test
+    fun loadPageCountIgnoresStaleRequestsAfterPrimaryFileChanges() = runTest {
+        val first = Uri.parse("file:///tmp/first.pdf")
+        val second = Uri.parse("file:///tmp/second.pdf")
+        whenever(previewRepository.getPageCount(context, first)).thenReturn(12)
+        whenever(previewRepository.getPageCount(context, second)).thenReturn(4)
+
+        viewModel.updateSelectedFiles(listOf(first))
+        viewModel.loadPageCount(context, first)
+
+        viewModel.updateSelectedFiles(listOf(second))
+        viewModel.loadPageCount(context, second)
+        mainDispatcherRule.dispatcher.scheduler.advanceUntilIdle()
+
+        assertEquals(4, viewModel.pageCount.value)
     }
 
     @Test
@@ -381,6 +425,17 @@ class ToolViewModelTest {
         viewModel.watermarkConfig.value = WatermarkConfig(text = "Draft")
         viewModel.rotateConfig.value = RotateConfig(previewRotation = 180)
         viewModel.compressConfig.value = CompressConfig(tier = CompressTier.EXTREME)
+        viewModel.ocrConfig.value = OcrConfig(
+            ocrResultText = "Recognized text",
+            ocrLanguage = "devanagari"
+        )
+        viewModel.compareConfig.value = CompareConfig(
+            fileBUri = Uri.parse("file:///tmp/compare.pdf"),
+            comparisonMode = "highlight_differences",
+            compareText = false,
+            compareVisual = false,
+            diffLines = listOf(DiffLine("Changed line", DiffType.ADDED))
+        )
 
         // Soft reset
         viewModel.resetCurrentRun()
@@ -390,10 +445,17 @@ class ToolViewModelTest {
         assertEquals(ToolUiState.Idle, viewModel.uiState.value)
         assertEquals(emptyList<Uri>(), viewModel.outputUris.value)
 
-        // Tool configs should be PRESERVED
+        // Persistent tool configs should be preserved; transient run data should be cleared
         assertEquals(WatermarkConfig(text = "Draft"), viewModel.watermarkConfig.value)
         assertEquals(180, viewModel.rotateConfig.value.previewRotation)
         assertEquals(CompressTier.EXTREME, viewModel.compressConfig.value.tier)
+        assertEquals("devanagari", viewModel.ocrConfig.value.ocrLanguage)
+        assertEquals("", viewModel.ocrConfig.value.ocrResultText)
+        assertNull(viewModel.compareConfig.value.fileBUri)
+        assertEquals("highlight_differences", viewModel.compareConfig.value.comparisonMode)
+        assertFalse(viewModel.compareConfig.value.compareText)
+        assertFalse(viewModel.compareConfig.value.compareVisual)
+        assertTrue(viewModel.compareConfig.value.diffLines.isEmpty())
     }
 
     @Test
@@ -543,6 +605,21 @@ class ToolViewModelTest {
             selectedAreaSelector = org.mockito.kotlin.eq("#main")
         )
     }
+
+    @Test
+    fun removeScanFileKeepsRotationsAlignedWithRemainingImages() {
+        val first = Uri.parse("file:///tmp/first.jpg")
+        val second = Uri.parse("file:///tmp/second.jpg")
+        val third = Uri.parse("file:///tmp/third.jpg")
+        viewModel.addFiles(listOf(first, second, third))
+        viewModel.scanConfig.value = ScanConfig(
+            rotations = listOf(0, 90, 180),
+            filter = "color"
+        )
+
+        viewModel.removeScanFile(1)
+
+        assertEquals(listOf(first, third), viewModel.selectedFiles.value)
+        assertEquals(listOf(0, 180), viewModel.scanConfig.value.rotations)
+    }
 }
-
-

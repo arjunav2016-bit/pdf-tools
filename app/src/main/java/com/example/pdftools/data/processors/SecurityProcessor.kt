@@ -3,35 +3,86 @@ package com.example.pdftools.data.processors
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.RectF
+import android.graphics.pdf.PdfRenderer
 import android.net.Uri
+import android.os.ParcelFileDescriptor
+import com.tom_roush.pdfbox.cos.COSArray
+import com.tom_roush.pdfbox.cos.COSBase
+import com.tom_roush.pdfbox.cos.COSDictionary
+import com.tom_roush.pdfbox.cos.COSName
+import com.tom_roush.pdfbox.cos.COSObject
+import com.tom_roush.pdfbox.cos.COSStream
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.PDDocumentInformation
+import com.tom_roush.pdfbox.pdmodel.PDPage
 import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
+import com.tom_roush.pdfbox.pdmodel.PDResources
 import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
 import com.tom_roush.pdfbox.pdmodel.encryption.AccessPermission
 import com.tom_roush.pdfbox.pdmodel.encryption.StandardProtectionPolicy
 import com.tom_roush.pdfbox.pdmodel.graphics.image.JPEGFactory
-import com.tom_roush.pdfbox.rendering.ImageType
-import com.tom_roush.pdfbox.rendering.PDFRenderer
 import com.tom_roush.pdfbox.text.PDFTextStripper
 import com.tom_roush.pdfbox.text.TextPosition
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.Collections
+import java.util.IdentityHashMap
 
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.floor
 
 /**
  * Handles PDF security operations: protect, unlock, redact.
  */
 @Singleton
-class SecurityProcessor @Inject constructor() {
+class SecurityProcessor internal constructor(
+    private val renderPage: (File, Int, PDRectangle) -> Bitmap
+) {
+    @Inject constructor() : this(::renderRedactionPage)
+
     private companion object {
         const val REDACTION_DPI = 300f
         const val REDACTION_PADDING_POINTS = 2f
+
+        fun renderRedactionPage(file: File, index: Int, cropBox: PDRectangle): Bitmap {
+            val width = cropBox.width
+            val height = cropBox.height
+            require(width.isFinite() && height.isFinite() && width > 0f && height > 0f) {
+                "The selected page has invalid dimensions."
+            }
+            val scale = minOf(REDACTION_DPI / 72f, 4096f / maxOf(width, height))
+            val bitmapWidth = ceil(width * scale).toInt().coerceIn(1, 4096)
+            val bitmapHeight = ceil(height * scale).toInt().coerceIn(1, 4096)
+            ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { descriptor ->
+                PdfRenderer(descriptor.dup()).use { renderer ->
+                    renderer.openPage(index).use { page ->
+                        require(abs(page.width - width) <= 1f && abs(page.height - height) <= 1f) {
+                            "The page renderer reported different dimensions. This page cannot be redacted safely."
+                        }
+                        val bitmap = Bitmap.createBitmap(bitmapWidth, bitmapHeight, Bitmap.Config.ARGB_8888)
+                        try {
+                            bitmap.eraseColor(Color.WHITE)
+                            val transform = Matrix().apply {
+                                setScale(bitmapWidth / width, bitmapHeight / height)
+                            }
+                            page.render(bitmap, null, transform, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                            return bitmap
+                        } catch (error: Throwable) {
+                            bitmap.recycle()
+                            throw error
+                        }
+                    }
+                }
+            }
+        }
     }
 
     /**
@@ -149,30 +200,49 @@ class SecurityProcessor @Inject constructor() {
             }
             
             PDDocument.load(tempInputFile).use { doc ->
-                val totalPages = doc.numberOfPages
-                val targetPageIndex = if (pageIndex in 0 until totalPages) pageIndex else 0
+                require(pageIndex in 0 until doc.numberOfPages) { "Select a valid page to redact." }
+                val targetPageIndex = pageIndex
                 val page = doc.getPage(targetPageIndex)
+                require(page.rotation == 0) { "Rotate this page upright before redacting it." }
+                val textMatches = findTextRedactionAreas(doc, targetPageIndex, textToRedact)
+                require(textToRedact.isNullOrBlank() || textMatches.isNotEmpty()) {
+                    "The text was not found on page ${targetPageIndex + 1}."
+                }
 
                 val redactionAreas = buildList {
                     if (width > 0f && height > 0f) {
-                        add(PDRectangle(x, y, width, height))
+                        val crop = page.cropBox
+                        val left = maxOf(x, crop.lowerLeftX)
+                        val bottom = maxOf(y, crop.lowerLeftY)
+                        val right = minOf(x + width, crop.upperRightX)
+                        val top = minOf(y + height, crop.upperRightY)
+                        require(right > left && top > bottom) { "The redaction box is outside the page." }
+                        add(PDRectangle(left, bottom, right - left, top - bottom))
                     }
-                    addAll(findTextRedactionAreas(doc, targetPageIndex, textToRedact))
+                    addAll(textMatches)
                 }
                 require(redactionAreas.isNotEmpty()) {
                     "Provide a redaction box or text to redact."
                 }
 
-                val bitmap = PDFRenderer(doc).renderImageWithDPI(
-                    targetPageIndex,
-                    REDACTION_DPI,
-                    ImageType.RGB
-                )
+                val originalPageData = Collections.newSetFromMap(IdentityHashMap<COSBase, Boolean>())
+                page.contentStreams.forEachRemaining { originalPageData.add(it.cosObject) }
+                page.annotations.forEach { originalPageData.add(it.cosObject) }
+                page.cosObject.getDictionaryObject(COSName.THUMB)?.let { originalPageData.add(it) }
+                val originalImages = page.resources?.cosObject?.getDictionaryObject(COSName.XOBJECT)
+                visitPdfObjects(originalImages) { if (it is COSStream) originalPageData.add(it) }
+
+                val bitmap = renderPage(tempInputFile, targetPageIndex, page.cropBox)
                 try {
                     paintRedactionAreas(bitmap, page.cropBox, redactionAreas, redactionStyle)
                     val redactedPageImage = JPEGFactory.createFromImage(doc, bitmap, 0.98f)
 
-                    // Overwriting the content stream destroys selectable text on this page.
+                    // Remove the page's old streams, including resources inherited from its ancestors.
+                    detachInheritedResources(doc, page)
+                    page.resources = PDResources()
+                    page.cosObject.removeItem(COSName.CONTENTS)
+                    page.cosObject.removeItem(COSName.ANNOTS)
+                    page.cosObject.removeItem(COSName.THUMB)
                     PDPageContentStream(
                         doc,
                         page,
@@ -193,9 +263,17 @@ class SecurityProcessor @Inject constructor() {
                 }
 
                 if (sanitizeMetadata) {
-                    sanitizeDocumentMetadata(doc)
+                    doc.documentInformation = PDDocumentInformation()
+                    doc.documentCatalog.metadata = null
+                    doc.pages.forEach { it.cosObject.removeItem(COSName.METADATA) }
                 }
 
+                // A shared original image or annotation can still be reachable from another PDF object.
+                visitPdfObjects(doc.document.trailer) {
+                    require(it !in originalPageData) {
+                        "The selected page shares source content with other PDF objects and cannot be redacted safely."
+                    }
+                }
                 doc.save(outputFile)
             }
             Uri.fromFile(outputFile)
@@ -235,24 +313,50 @@ class SecurityProcessor @Inject constructor() {
             val top = (cropBox.upperRightY - area.upperRightY) * scaleY
             val right = (area.upperRightX - cropBox.lowerLeftX) * scaleX
             val bottom = (cropBox.upperRightY - area.lowerLeftY) * scaleY
-            val rect = RectF(left, top, right, bottom)
+            val rect = RectF(floor(left), floor(top), ceil(right), ceil(bottom))
             canvas.drawRect(rect, paint)
             if (redactionStyle == "patterned") {
+                canvas.save()
+                canvas.clipRect(rect)
                 var x = rect.left - rect.height()
                 while (x < rect.right) {
                     canvas.drawLine(x, rect.bottom, x + rect.height(), rect.top, patternPaint)
                     x += 24f
                 }
+                canvas.restore()
             }
         }
     }
 
-    private fun sanitizeDocumentMetadata(doc: PDDocument) {
-        doc.documentInformation = PDDocumentInformation()
-        doc.documentCatalog.metadata = null
-        doc.documentCatalog.acroForm = null
+    private fun detachInheritedResources(doc: PDDocument, target: PDPage) {
+        val ancestorsWithResources = mutableListOf<COSDictionary>()
+        var parent = target.cosObject.getDictionaryObject(COSName.PARENT) as? COSDictionary
+        while (parent != null) {
+            if (parent.containsKey(COSName.RESOURCES)) ancestorsWithResources.add(parent)
+            parent = parent.getDictionaryObject(COSName.PARENT) as? COSDictionary
+        }
+        if (ancestorsWithResources.isEmpty()) return
         for (page in doc.pages) {
-            page.annotations.clear()
+            if (page.cosObject !== target.cosObject && !page.cosObject.containsKey(COSName.RESOURCES)) {
+                page.resources?.let { page.resources = it }
+            }
+        }
+        ancestorsWithResources.forEach { it.removeItem(COSName.RESOURCES) }
+    }
+
+    private fun visitPdfObjects(root: COSBase?, visit: (COSBase) -> Unit) {
+        if (root == null) return
+        val visited = Collections.newSetFromMap(IdentityHashMap<COSBase, Boolean>())
+        val pending = ArrayDeque<COSBase>().apply { add(root) }
+        while (pending.isNotEmpty()) {
+            val current = pending.removeLast()
+            if (!visited.add(current)) continue
+            visit(current)
+            when (current) {
+                is COSObject -> current.`object`?.let { pending.add(it) }
+                is COSDictionary -> for (child in current.values) pending.add(child)
+                is COSArray -> for (index in 0 until current.size()) current.get(index)?.let { pending.add(it) }
+            }
         }
     }
 
@@ -261,48 +365,66 @@ class SecurityProcessor @Inject constructor() {
         pageIndex: Int,
         textToRedact: String?
     ): List<PDRectangle> {
-        val needle = textToRedact?.trim().orEmpty()
-        if (needle.isEmpty()) {
-            return emptyList()
+        val needle = textToRedact?.trim()?.replace(Regex("\\s+"), " ").orEmpty()
+        if (needle.isEmpty()) return emptyList()
+
+        val crop = doc.getPage(pageIndex).cropBox
+        val matches = mutableListOf<PDRectangle>()
+        val line = StringBuilder()
+        val positions = mutableListOf<TextPosition?>()
+
+        fun finishLine() {
+            var start = line.indexOf(needle, ignoreCase = true)
+            while (start >= 0) {
+                val glyphs = positions.subList(start, start + needle.length).filterNotNull()
+                if (glyphs.isNotEmpty()) {
+                    require(glyphs.all { it.dir == 0f }) { "Use area selection for rotated text." }
+                    val pad = REDACTION_PADDING_POINTS
+                    val left = maxOf(crop.lowerLeftX + glyphs.minOf { it.xDirAdj } - pad, crop.lowerLeftX)
+                    val right = minOf(
+                        crop.lowerLeftX + glyphs.maxOf { it.xDirAdj + it.widthDirAdj } + pad,
+                        crop.upperRightX
+                    )
+                    val bottom = maxOf(crop.upperRightY - glyphs.maxOf { it.yDirAdj } - pad, crop.lowerLeftY)
+                    val top = minOf(
+                        crop.upperRightY - glyphs.minOf { it.yDirAdj - it.heightDir } + pad,
+                        crop.upperRightY
+                    )
+                    if (right > left && top > bottom) {
+                        matches += PDRectangle(left, bottom, right - left, top - bottom)
+                    }
+                }
+                start = line.indexOf(needle, start + 1, ignoreCase = true)
+            }
+            line.clear()
+            positions.clear()
         }
 
-        val page = doc.getPage(pageIndex)
-        val cropBox = page.cropBox
-        val matches = mutableListOf<PDRectangle>()
         val stripper = object : PDFTextStripper() {
             override fun writeString(text: String, textPositions: MutableList<TextPosition>) {
-                if (!text.contains(needle, ignoreCase = true) || textPositions.isEmpty()) {
-                    return
-                }
-
-                val left = textPositions.minOf { it.xDirAdj } - REDACTION_PADDING_POINTS
-                val right = textPositions.maxOf { it.xDirAdj + it.widthDirAdj } +
-                    REDACTION_PADDING_POINTS
-                val topFromTop = textPositions.minOf {
-                    it.yDirAdj - it.heightDir
-                } - REDACTION_PADDING_POINTS
-                val bottomFromTop = textPositions.maxOf { it.yDirAdj } +
-                    REDACTION_PADDING_POINTS
-                val bottom = cropBox.upperRightY - bottomFromTop
-                val top = cropBox.upperRightY - topFromTop
-                val clampedLeft = left.coerceIn(cropBox.lowerLeftX, cropBox.upperRightX)
-                val clampedRight = right.coerceIn(cropBox.lowerLeftX, cropBox.upperRightX)
-                val clampedBottom = bottom.coerceIn(cropBox.lowerLeftY, cropBox.upperRightY)
-                val clampedTop = top.coerceIn(cropBox.lowerLeftY, cropBox.upperRightY)
-
-                if (clampedRight > clampedLeft && clampedTop > clampedBottom) {
-                    matches += PDRectangle(
-                        clampedLeft,
-                        clampedBottom,
-                        clampedRight - clampedLeft,
-                        clampedTop - clampedBottom
-                    )
+                for (glyph in textPositions) {
+                    for (char in glyph.unicode.orEmpty()) {
+                        if (char.isWhitespace() && line.lastOrNull() == ' ') continue
+                        line.append(if (char.isWhitespace()) ' ' else char)
+                        positions.add(glyph)
+                    }
                 }
             }
+
+            override fun writeWordSeparator() {
+                if (line.isEmpty() || line.last() == ' ') return
+                line.append(' ')
+                positions.add(null)
+            }
+
+            override fun writeLineSeparator() = finishLine()
+            override fun writeParagraphSeparator() = finishLine()
         }
         stripper.startPage = pageIndex + 1
         stripper.endPage = pageIndex + 1
+        stripper.sortByPosition = true
         stripper.getText(doc)
+        finishLine()
         return matches
     }
 }
