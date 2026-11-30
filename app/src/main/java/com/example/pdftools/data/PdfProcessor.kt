@@ -41,7 +41,7 @@ class PdfProcessor @Inject constructor(
         onProgress: ((Float) -> Unit)? = null
     ): Uri = organizeProcessor.mergePdfs(context, uris, onProgress)
 
-    suspend fun splitPdf(context: Context, uri: Uri, pageRange: String): Uri =
+    suspend fun splitPdf(context: Context, uri: Uri, pageRange: String): List<Uri> =
         organizeProcessor.splitPdf(context, uri, pageRange)
 
     suspend fun removePages(context: Context, uri: Uri, pagesToRemoveStr: String): Uri =
@@ -170,9 +170,8 @@ class PdfProcessor @Inject constructor(
         context: Context,
         uri: Uri,
         maintainLayout: Boolean = true,
-        imageQuality: String = "medium",
-        runOcr: Boolean = false
-    ): Uri = convertProcessor.convertWordToPdf(context, uri, maintainLayout, imageQuality, runOcr)
+        imageQuality: String = "medium"
+    ): Uri = convertProcessor.convertWordToPdf(context, uri, maintainLayout, imageQuality)
 
     suspend fun convertPptToPdf(
         context: Context,
@@ -189,9 +188,6 @@ class PdfProcessor @Inject constructor(
         slidesPerPage, includeNotes, quality, onProgress
     )
 
-    suspend fun getSlideCount(context: Context, uri: Uri): Int =
-        convertProcessor.getSlideCount(context, uri)
-
     suspend fun getSlidePreviewTexts(context: Context, uri: Uri): List<String> =
         convertProcessor.getSlidePreviewTexts(context, uri)
 
@@ -204,8 +200,12 @@ class PdfProcessor @Inject constructor(
     ): Uri = convertProcessor.convertExcelToPdf(context, uri, convertMode, scalingMode, showGridlines)
 
 
-    suspend fun convertPdfToWord(context: Context, uri: Uri): Uri =
-        convertProcessor.convertPdfToWord(context, uri)
+    suspend fun convertPdfToWord(
+        context: Context,
+        uri: Uri,
+        runOcr: Boolean = true,
+        preservePageBreaks: Boolean = true
+    ): Uri = convertProcessor.convertPdfToWord(context, uri, runOcr, preservePageBreaks)
 
     suspend fun convertPdfToPpt(
         context: Context,

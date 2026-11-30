@@ -278,20 +278,6 @@ fun HtmlToolConfig(
             .padding(vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(
-                text = "ProForma PDF",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
-                color = primaryText
-            )
-            Text(
-                text = "Capture web pages as precise, print-ready PDF documents.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = secondaryText
-            )
-        }
-
         OutlinedTextField(
             value = config.url,
             onValueChange = {

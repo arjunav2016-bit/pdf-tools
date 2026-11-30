@@ -46,11 +46,15 @@ import org.apache.poi.xslf.usermodel.XSLFConnectorShape
 import org.apache.poi.xslf.usermodel.XSLFGroupShape
 import org.apache.poi.xslf.usermodel.XSLFPictureShape
 import org.apache.poi.xslf.usermodel.XSLFSimpleShape
+import org.apache.poi.xslf.usermodel.XSLFSlide
 import org.apache.poi.xslf.usermodel.XSLFTable
 import org.apache.poi.xslf.usermodel.XSLFTextShape
 import org.apache.poi.xssf.usermodel.XSSFWorkbook
-import org.apache.poi.ss.usermodel.CellType
-import org.apache.poi.ss.usermodel.DateUtil
+import org.apache.poi.ss.usermodel.DataFormatter
+import org.apache.poi.ss.usermodel.Row
+import org.apache.poi.ss.usermodel.Sheet
+import org.apache.poi.ss.usermodel.WorkbookFactory
+import org.openxmlformats.schemas.presentationml.x2006.main.CTShape
 import android.util.Log
 import java.io.File
 import java.util.zip.ZipEntry
@@ -64,6 +68,7 @@ import com.google.mlkit.vision.text.devanagari.DevanagariTextRecognizerOptions
 import com.google.mlkit.vision.text.japanese.JapaneseTextRecognizerOptions
 import com.google.mlkit.vision.text.korean.KoreanTextRecognizerOptions
 import com.example.pdftools.data.UserPreferencesRepository
+import com.example.pdftools.utils.PageRangeUtils
 import kotlinx.coroutines.flow.first
 import com.google.android.gms.tasks.Tasks
 import kotlinx.coroutines.CancellationException
@@ -97,114 +102,110 @@ class ConvertProcessor @Inject constructor() {
         maxSizeMb: Int? = null, // null (unlimited), 1, 2, 5
         onProgress: ((Float) -> Unit)? = null
     ): Uri = withContext(Dispatchers.IO) {
-        val outputFile = File(context.cacheDir, "Converted_${System.currentTimeMillis()}.pdf")
-        
-        val maxBytesPerImage = maxSizeMb?.let {
-            (it * 1024L * 1024L) / uris.size.coerceAtLeast(1)
-        }
+        require(uris.isNotEmpty()) { "Choose at least one image." }
+        val outputFile = File.createTempFile("Converted_", ".pdf", context.cacheDir)
+        val maxBytes = maxSizeMb?.times(1024L * 1024L)
+        val imageBudget = maxBytes?.let { (it / uris.size - 2048).coerceAtLeast(1) }
 
         try {
-            PDDocument().use { doc ->
+            val cache = com.tom_roush.pdfbox.io.MemoryUsageSetting.setupTempFileOnly()
+                .setTempDir(context.cacheDir)
+            PDDocument(cache).use { doc ->
                 for ((index, uri) in uris.withIndex()) {
                     currentCoroutineContext().ensureActive()
-                    context.contentResolver.openInputStream(uri)?.use { inputStream ->
-                        val options = BitmapFactory.Options().apply {
-                            inJustDecodeBounds = false
-                        }
-                        val bitmap = BitmapFactory.decodeStream(inputStream, null, options)
-                        if (bitmap != null) {
-                            val imgWidth = bitmap.width.toFloat()
-                            val imgHeight = bitmap.height.toFloat()
-                            
-                            // 1. Determine page size and orientation
-                            val pgWidth: Float
-                            val pgHeight: Float
-                            when (pageSize.lowercase()) {
-                                "a4" -> {
-                                    val baseWidth = PDRectangle.A4.width
-                                    val baseHeight = PDRectangle.A4.height
-                                    if (orientation.lowercase() == "landscape") {
-                                        pgWidth = baseHeight
-                                        pgHeight = baseWidth
-                                    } else {
-                                        pgWidth = baseWidth
-                                        pgHeight = baseHeight
-                                    }
-                                }
-                                "letter" -> {
-                                    val baseWidth = PDRectangle.LETTER.width
-                                    val baseHeight = PDRectangle.LETTER.height
-                                    if (orientation.lowercase() == "landscape") {
-                                        pgWidth = baseHeight
-                                        pgHeight = baseWidth
-                                    } else {
-                                        pgWidth = baseWidth
-                                        pgHeight = baseHeight
-                                    }
-                                }
-                                else -> { // "auto"
-                                    if (orientation.lowercase() == "landscape" && imgHeight > imgWidth) {
-                                        pgWidth = imgHeight
-                                        pgHeight = imgWidth
-                                    } else {
-                                        pgWidth = imgWidth
-                                        pgHeight = imgHeight
-                                    }
-                                }
-                            }
-                            
-                            // 2. Adjust margins
-                            val usableWidth = pgWidth - 2 * margin
-                            val usableHeight = pgHeight - 2 * margin
-                            
-                            val scale = minOf(usableWidth / imgWidth, usableHeight / imgHeight)
-                            val drawWidth = imgWidth * scale
-                            val drawHeight = imgHeight * scale
-                            
-                            val drawX = margin + (usableWidth - drawWidth) / 2f
-                            val drawY = margin + (usableHeight - drawHeight) / 2f
-                            
-                            val page = PDPage(PDRectangle(pgWidth, pgHeight))
-                            doc.addPage(page)
-                            
-                            // 3. Dynamic compression based on Max Size
-                            val tempImgFile = File.createTempFile("convert_compress_", ".jpg", context.cacheDir)
-                            try {
-                                if (maxBytesPerImage != null) {
-                                    var currentQuality = 90
-                                    while (currentQuality >= 10) {
-                                        tempImgFile.outputStream().use { outStream ->
-                                            bitmap.compress(Bitmap.CompressFormat.JPEG, currentQuality, outStream)
-                                        }
-                                        if (tempImgFile.length() <= maxBytesPerImage || currentQuality == 10) {
-                                            break
-                                        }
-                                        currentQuality -= 15
-                                    }
-                                } else {
-                                    tempImgFile.outputStream().use { outStream ->
-                                        bitmap.compress(Bitmap.CompressFormat.JPEG, 85, outStream)
-                                    }
-                                }
-                                
-                                val pdImage = JPEGFactory.createFromStream(doc, tempImgFile.inputStream())
-                                PDPageContentStream(doc, page).use { contentStream ->
-                                    contentStream.drawImage(pdImage, drawX, drawY, drawWidth, drawHeight)
-                                }
-                            } finally {
-                                tempImgFile.delete()
-                                bitmap.recycle()
-                            }
-                        }
+                    val resolver = context.contentResolver
+                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+                    require(bounds.outWidth > 0 && bounds.outHeight > 0) {
+                        "Image ${index + 1} could not be opened. Choose a supported image."
                     }
-                    onProgress?.invoke((index + 1f) / uris.size.coerceAtLeast(1))
+                    val options = BitmapFactory.Options().apply {
+                        inSampleSize = bitmapSampleSize(bounds.outWidth, bounds.outHeight, 4096)
+                    }
+                    val bitmap = requireNotNull(resolver.openInputStream(uri)?.use {
+                        BitmapFactory.decodeStream(it, null, options)
+                    }) { "Image ${index + 1} could not be decoded." }
+                    try {
+                        val paper = when (pageSize.lowercase()) {
+                            "a4" -> PDRectangle.A4
+                            "letter" -> PDRectangle.LETTER
+                            else -> PDRectangle(bounds.outWidth.toFloat(), bounds.outHeight.toFloat())
+                        }
+                        val landscape = pageSize != "auto" && orientation.equals("landscape", ignoreCase = true)
+                        val pageWidth = if (landscape) paper.height else paper.width
+                        val pageHeight = if (landscape) paper.width else paper.height
+                        val inset = margin.coerceIn(0f, minOf(pageWidth, pageHeight) / 4f)
+                        val scale = minOf(
+                            (pageWidth - inset * 2) / bitmap.width,
+                            (pageHeight - inset * 2) / bitmap.height
+                        )
+                        val drawWidth = bitmap.width * scale
+                        val drawHeight = bitmap.height * scale
+
+                        val imageFile = File.createTempFile("convert_image_", ".jpg", context.cacheDir)
+                        try {
+                            encodePdfImage(bitmap, imageFile, imageBudget)
+                            val image = imageFile.inputStream().use { JPEGFactory.createFromStream(doc, it) }
+                            val page = PDPage(PDRectangle(pageWidth, pageHeight))
+                            doc.addPage(page)
+                            PDPageContentStream(doc, page).use {
+                                it.drawImage(
+                                    image, (pageWidth - drawWidth) / 2, (pageHeight - drawHeight) / 2,
+                                    drawWidth, drawHeight
+                                )
+                            }
+                        } finally {
+                            imageFile.delete()
+                        }
+                    } finally {
+                        bitmap.recycle()
+                    }
+                    onProgress?.invoke((index + 1f) / uris.size)
                 }
+                currentCoroutineContext().ensureActive()
                 doc.save(outputFile)
+            }
+            require(maxBytes == null || outputFile.length() <= maxBytes) {
+                "The PDF exceeds $maxSizeMb MB. Choose a larger size limit or fewer images."
             }
             Uri.fromFile(outputFile)
         } catch (e: Exception) {
             outputFile.delete()
             throw e
+        }
+    }
+
+    private fun bitmapSampleSize(width: Int, height: Int, maxEdge: Int): Int {
+        var sample = 1
+        while (maxOf(width, height) / sample > maxEdge) sample *= 2
+        return sample
+    }
+
+    private suspend fun encodePdfImage(bitmap: Bitmap, file: File, byteLimit: Long?) {
+        var candidate = bitmap
+        try {
+            while (true) {
+                val qualities = if (byteLimit == null) listOf(85) else listOf(85, 65, 45, 25, 10)
+                for (quality in qualities) {
+                    currentCoroutineContext().ensureActive()
+                    file.outputStream().use {
+                        check(candidate.compress(Bitmap.CompressFormat.JPEG, quality, it)) {
+                            "Could not encode the image."
+                        }
+                    }
+                    if (byteLimit == null || file.length() <= byteLimit) return
+                }
+                val edge = maxOf(candidate.width, candidate.height)
+                require(edge > 128) { "The size limit is too small. Choose a larger limit or fewer images." }
+                val smaller = Bitmap.createScaledBitmap(
+                    candidate, (candidate.width * 3 / 4).coerceAtLeast(1),
+                    (candidate.height * 3 / 4).coerceAtLeast(1), true
+                )
+                if (candidate !== bitmap) candidate.recycle()
+                candidate = smaller
+            }
+        } finally {
+            if (candidate !== bitmap) candidate.recycle()
         }
     }
 
@@ -693,8 +694,7 @@ class ConvertProcessor @Inject constructor() {
         context: Context,
         uri: Uri,
         maintainLayout: Boolean = true,
-        imageQuality: String = "medium",
-        runOcr: Boolean = false
+        imageQuality: String = "medium"
     ): Uri = withContext(Dispatchers.IO) {
         val outputFile = File(context.cacheDir, "WordToPdf_${System.currentTimeMillis()}.pdf")
 
@@ -789,26 +789,75 @@ class ConvertProcessor @Inject constructor() {
                             }
                         }
 
+                        fun writePicture(bytes: ByteArray) {
+                            val maxEdge = when (imageQuality) {
+                                "low" -> 768
+                                "high" -> 2400
+                                else -> 1440
+                            }
+                            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                            val options = BitmapFactory.Options().apply {
+                                inSampleSize = bitmapSampleSize(bounds.outWidth, bounds.outHeight, maxEdge)
+                            }
+                            val bitmap = requireNotNull(BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)) {
+                                "This Word document contains an image format that could not be decoded."
+                            }
+                            try {
+                                val scale = minOf(
+                                    0.75f, usableWidth / bounds.outWidth, (top - margin) / bounds.outHeight
+                                )
+                                val width = bounds.outWidth * scale
+                                val height = bounds.outHeight * scale
+                                reserveSpace(height)
+                                val image = if (bitmap.hasAlpha()) {
+                                    LosslessFactory.createFromImage(pdf, bitmap)
+                                } else {
+                                    JPEGFactory.createFromImage(pdf, bitmap)
+                                }
+                                content.drawImage(image, margin, y - height, width, height)
+                                y -= height + 8f
+                            } finally {
+                                bitmap.recycle()
+                            }
+                        }
+
                         try {
                             for (element in word.bodyElements) {
                                 currentCoroutineContext().ensureActive()
                                 when (element) {
                                     is XWPFParagraph -> {
-                                        val heading = element.style?.startsWith("Heading", ignoreCase = true) == true
-                                        val bold = heading || element.runs.any { it.isBold }
-                                        val italic = !heading && element.runs.any { it.isItalic }
+                                        val heading = maintainLayout && element.style?.startsWith("Heading", ignoreCase = true) == true
+                                        val bold = maintainLayout && (heading || element.runs.any { it.isBold })
+                                        val italic = maintainLayout && !heading && element.runs.any { it.isItalic }
                                         val (font, style) = when {
                                             bold && italic -> PDType1Font.HELVETICA_BOLD_OBLIQUE to android.graphics.Typeface.BOLD_ITALIC
                                             bold -> PDType1Font.HELVETICA_BOLD to android.graphics.Typeface.BOLD
                                             italic -> PDType1Font.HELVETICA_OBLIQUE to android.graphics.Typeface.ITALIC
                                             else -> PDType1Font.HELVETICA to android.graphics.Typeface.NORMAL
                                         }
-                                        writeText(element.text, if (heading) 16f else 11f, font, style)
+                                        if (element.text.isNotEmpty() || element.runs.none { it.embeddedPictures.isNotEmpty() }) {
+                                            writeText(element.text, if (heading) 16f else 11f, font, style)
+                                        }
+                                        for (run in element.runs) {
+                                            for (picture in run.embeddedPictures) {
+                                                writePicture(picture.pictureData.data)
+                                            }
+                                        }
                                     }
                                     is org.apache.poi.xwpf.usermodel.XWPFTable -> {
                                         for (row in element.rows) {
                                             val text = row.tableCells.joinToString(" | ") { it.text }
                                             writeText(text, 11f, PDType1Font.HELVETICA, android.graphics.Typeface.NORMAL)
+                                            for (cell in row.tableCells) {
+                                                for (paragraph in cell.paragraphs) {
+                                                    for (run in paragraph.runs) {
+                                                        for (picture in run.embeddedPictures) {
+                                                            writePicture(picture.pictureData.data)
+                                                        }
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -851,49 +900,35 @@ class ConvertProcessor @Inject constructor() {
     }
 
     /**
-     * Returns the total number of slides in a PowerPoint (.pptx) file.
-     */
-    suspend fun getSlideCount(context: Context, uri: Uri): Int = withContext(Dispatchers.IO) {
-        try {
-            context.contentResolver.openInputStream(uri)?.use { inputStream ->
-                val slideShow = XMLSlideShow(inputStream)
-                val count = slideShow.slides.size
-                slideShow.close()
-                count
-            } ?: 0
-        } catch (_: Throwable) {
-            0
-        }
-    }
-
-    /**
      * Returns a list of short text previews (title + first line) for each slide in a PPTX file.
      * Each element corresponds to a slide at that index.
      */
     suspend fun getSlidePreviewTexts(context: Context, uri: Uri): List<String> = withContext(Dispatchers.IO) {
         try {
             context.contentResolver.openInputStream(uri)?.use { inputStream ->
-                val slideShow = XMLSlideShow(inputStream)
-                val previews = slideShow.slides.map { slide ->
-                    val lines = mutableListOf<String>()
-                    for (shape in slide.shapes) {
-                        if (shape is XSLFTextShape) {
-                            for (paragraph in shape.textParagraphs) {
-                                val text = paragraph.text.trim()
-                                if (text.isNotEmpty()) {
-                                    lines.add(text)
-                                    if (lines.size >= 3) break
+                XMLSlideShow(inputStream).use { slideShow ->
+                    slideShow.slides.map { slide ->
+                        currentCoroutineContext().ensureActive()
+                        val lines = mutableListOf<String>()
+                        for (shape in slide.shapes) {
+                            if (shape is XSLFTextShape) {
+                                for (paragraph in shape.textParagraphs) {
+                                    val text = paragraph.text.trim()
+                                    if (text.isNotEmpty()) {
+                                        lines.add(text)
+                                        if (lines.size >= 3) break
+                                    }
                                 }
                             }
+                            if (lines.size >= 3) break
                         }
-                        if (lines.size >= 3) break
+                        lines.joinToString("\n").take(120)
                     }
-                    lines.joinToString("\n").take(120)
                 }
-                slideShow.close()
-                previews
             } ?: emptyList()
-        } catch (_: Throwable) {
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
             emptyList()
         }
     }
@@ -929,14 +964,10 @@ class ConvertProcessor @Inject constructor() {
 
                 // Determine which slides to include (1-indexed)
                 val slidesToConvert = if (slideRange == "custom") {
-                    if (selectedSlides.isNotEmpty()) {
-                        allSlides.filterIndexed { index, _ -> (index + 1) in selectedSlides }
-                    } else if (customRange.isNotBlank()) {
-                        val indices = parseSlideRange(customRange, allSlides.size)
-                        allSlides.filterIndexed { index, _ -> (index + 1) in indices }
-                    } else {
-                        allSlides
+                    val indices = selectedSlides.ifEmpty {
+                        PageRangeUtils.parsePageRanges(customRange, allSlides.size).mapTo(hashSetOf()) { it + 1 }
                     }
+                    allSlides.filterIndexed { index, _ -> (index + 1) in indices }
                 } else {
                     allSlides
                 }
@@ -1071,29 +1102,6 @@ class ConvertProcessor @Inject constructor() {
             outputFile.delete()
             throw e
         }
-    }
-
-    /**
-     * Parse a slide range string like "1-5, 8, 10-12" into a set of 1-indexed slide numbers.
-     */
-    private fun parseSlideRange(range: String, totalSlides: Int): Set<Int> {
-        val result = mutableSetOf<Int>()
-        val parts = range.split(",").map { it.trim() }
-        for (part in parts) {
-            if (part.contains("-")) {
-                val bounds = part.split("-").map { it.trim().toIntOrNull() }
-                if (bounds.size == 2 && bounds[0] != null && bounds[1] != null) {
-                    val start = bounds[0]!!.coerceIn(1, totalSlides)
-                    val end = bounds[1]!!.coerceIn(1, totalSlides)
-                    result.addAll(start..end)
-                }
-            } else {
-                part.toIntOrNull()?.let { num ->
-                    if (num in 1..totalSlides) result.add(num)
-                }
-            }
-        }
-        return result
     }
 
     /**
@@ -2015,189 +2023,30 @@ class ConvertProcessor @Inject constructor() {
         scalingMode: String = "fit_columns",
         showGridlines: Boolean = true
     ): Uri = withContext(Dispatchers.IO) {
-        val outputFile = File(context.cacheDir, "ExcelToPdf_${System.currentTimeMillis()}.pdf")
+        val outputFile = File.createTempFile("ExcelToPdf_", ".pdf", context.cacheDir)
+        val resolver = context.contentResolver
 
         try {
-            context.contentResolver.openInputStream(uri)?.use { inputStream ->
-                val workbook = org.apache.poi.ss.usermodel.WorkbookFactory.create(inputStream)
-
-                PDDocument().use { pdfDoc ->
-                    val font = PDType1Font.HELVETICA
-                    val boldFont = PDType1Font.HELVETICA_BOLD
-                    val baseFontSize = 9f
-                    val baseHeaderFontSize = 10f
-                    val margin = 40f
-                    val baseCellPadding = 4f
-                    val baseRowHeight = baseFontSize * 1.6f + baseCellPadding * 2
-
-                    val sheetsToConvert = if (convertMode == "active_sheet") {
-                        val activeIdx = workbook.activeSheetIndex.coerceIn(0, workbook.numberOfSheets - 1)
-                        listOf(activeIdx)
-                    } else {
-                        (0 until workbook.numberOfSheets).toList()
+            val input = requireNotNull(resolver.openInputStream(uri)) { "Could not open the Excel file." }
+            input.use {
+                WorkbookFactory.create(it).use { workbook ->
+                    val cache = com.tom_roush.pdfbox.io.MemoryUsageSetting.setupTempFileOnly()
+                        .setTempDir(context.cacheDir)
+                    PDDocument(cache).use { pdf ->
+                        val sheets = if (convertMode == "active_sheet" && workbook.numberOfSheets > 0) {
+                            listOf(workbook.activeSheetIndex)
+                        } else {
+                            0 until workbook.numberOfSheets
+                        }
+                        val formatter = DataFormatter().apply { setUseCachedValuesForFormulaCells(true) }
+                        for (index in sheets) {
+                            writeExcelSheet(pdf, workbook.getSheetAt(index), formatter, scalingMode, showGridlines)
+                        }
+                        require(pdf.numberOfPages > 0) { "The selected worksheets contain no cells." }
+                        pdf.save(outputFile)
                     }
-
-                    for (sheetIndex in sheetsToConvert) {
-                        val sheet = workbook.getSheetAt(sheetIndex)
-                        if (sheet.physicalNumberOfRows == 0) continue
-
-                        // Determine column count from the widest row
-                        var maxCols = 0
-                        for (row in sheet) {
-                            if (row.lastCellNum > maxCols) maxCols = row.lastCellNum.toInt()
-                        }
-                        if (maxCols == 0) continue
-
-                        // Landscape A4 for better tabular fitting
-                        val pageRect = PDRectangle(PDRectangle.A4.height, PDRectangle.A4.width)
-                        val usableWidth = pageRect.width - 2 * margin
-                        val usableHeight = pageRect.height - 2 * margin - 24f // Title spacing
-
-                        // Scaling factors
-                        var colWidth = usableWidth / maxCols
-                        var scaleFactor = 1f
-                        val totalRowsCount = sheet.physicalNumberOfRows.coerceAtLeast(1)
-                        val estTotalHeight = totalRowsCount * baseRowHeight
-
-                        when (scalingMode) {
-                            "no_scaling" -> {
-                                colWidth = 95f
-                                scaleFactor = 1f
-                            }
-                            "fit_columns" -> {
-                                colWidth = usableWidth / maxCols
-                                scaleFactor = 1f
-                            }
-                            "fit_rows" -> {
-                                colWidth = usableWidth / maxCols
-                                if (estTotalHeight > usableHeight) {
-                                    scaleFactor = (usableHeight / estTotalHeight).coerceIn(0.5f, 1f)
-                                }
-                            }
-                            "fit_all" -> {
-                                // Fit horizontally
-                                val hColWidth = usableWidth / maxCols
-                                // Fit vertically
-                                val vScale = if (estTotalHeight > usableHeight) {
-                                    (usableHeight / estTotalHeight).coerceIn(0.5f, 1f)
-                                } else 1f
-                                colWidth = hColWidth
-                                scaleFactor = vScale
-                            }
-                        }
-
-                        val fontSize = baseFontSize * scaleFactor
-                        val headerFontSize = baseHeaderFontSize * scaleFactor
-                        val cellPadding = baseCellPadding * scaleFactor
-                        val rowHeight = fontSize * 1.6f + cellPadding * 2
-
-                        var page = PDPage(pageRect)
-                        pdfDoc.addPage(page)
-                        var contentStream = PDPageContentStream(pdfDoc, page)
-                        var yPos = pageRect.height - margin
-
-                        // Sheet title
-                        contentStream.beginText()
-                        contentStream.setFont(boldFont, 12f)
-                        contentStream.newLineAtOffset(margin, yPos)
-                        try {
-                            contentStream.showText("Sheet: ${sheet.sheetName}")
-                        } catch (e: Exception) {
-                            contentStream.showText("Sheet: ${sheet.sheetName.filter { it.code in 32..126 }}")
-                        }
-                        contentStream.endText()
-                        yPos -= 24f
-
-                        for (row in sheet) {
-                            if (yPos - rowHeight < margin) {
-                                // Bottom border line before page split
-                                if (showGridlines) {
-                                    contentStream.setStrokingColor(0.7f, 0.7f, 0.7f)
-                                    contentStream.moveTo(margin, yPos + rowHeight)
-                                    contentStream.lineTo(margin + maxCols * colWidth, yPos + rowHeight)
-                                    contentStream.stroke()
-                                }
-
-                                contentStream.close()
-                                page = PDPage(pageRect)
-                                pdfDoc.addPage(page)
-                                contentStream = PDPageContentStream(pdfDoc, page)
-                                yPos = pageRect.height - margin
-                            }
-
-                            val isFirstRow = row.rowNum == sheet.firstRowNum
-                            val currentFont = if (isFirstRow) boldFont else font
-                            val currentFontSize = if (isFirstRow) headerFontSize else fontSize
-
-                            // Draw cell borders and fill
-                            for (colIdx in 0 until maxCols) {
-                                val x = margin + colIdx * colWidth
-
-                                if (isFirstRow) {
-                                    // Header row background
-                                    contentStream.setNonStrokingColor(0.9f, 0.92f, 0.96f)
-                                    contentStream.addRect(x, yPos - rowHeight, colWidth, rowHeight)
-                                    contentStream.fill()
-                                }
-
-                                // Cell border
-                                if (showGridlines) {
-                                    contentStream.setStrokingColor(0.75f, 0.75f, 0.75f)
-                                    contentStream.addRect(x, yPos - rowHeight, colWidth, rowHeight)
-                                    contentStream.stroke()
-                                }
-                            }
-
-                            // Draw cell text
-                            contentStream.setNonStrokingColor(0.1f, 0.1f, 0.1f)
-                            for (colIdx in 0 until maxCols) {
-                                val cell = row.getCell(colIdx)
-                                val cellText = if (cell != null) {
-                                    when (cell.cellType) {
-                                        CellType.STRING -> cell.stringCellValue
-                                        CellType.NUMERIC -> {
-                                            if (DateUtil.isCellDateFormatted(cell)) {
-                                                cell.localDateTimeCellValue?.toString() ?: ""
-                                            } else {
-                                                val num = cell.numericCellValue
-                                                if (num == num.toLong().toDouble()) num.toLong().toString()
-                                                else String.format("%.2f", num)
-                                            }
-                                        }
-                                        CellType.BOOLEAN -> cell.booleanCellValue.toString()
-                                        CellType.FORMULA -> try { cell.numericCellValue.toString() } catch (e: Exception) { cell.stringCellValue }
-                                        else -> ""
-                                    }
-                                } else ""
-
-                                if (cellText.isNotEmpty()) {
-                                    val x = margin + colIdx * colWidth + cellPadding
-                                    val maxTextWidth = colWidth - cellPadding * 2
-                                    val maxChars = ((maxTextWidth / (currentFontSize * 0.5f)).toInt()).coerceAtLeast(1)
-                                    val displayText = if (cellText.length > maxChars) cellText.take(maxChars) else cellText
-
-                                    contentStream.beginText()
-                                    contentStream.setFont(currentFont, currentFontSize)
-                                    contentStream.newLineAtOffset(x, yPos - rowHeight + cellPadding + 2f)
-                                    try {
-                                        contentStream.showText(displayText)
-                                    } catch (e: Exception) {
-                                        contentStream.showText(displayText.filter { it.code in 32..126 })
-                                    }
-                                    contentStream.endText()
-                                }
-                            }
-
-                            yPos -= rowHeight
-                        }
-
-                        contentStream.close()
-                    }
-
-                    workbook.close()
-                    pdfDoc.save(outputFile)
                 }
-            } ?: throw IllegalArgumentException("Could not open the Excel file.")
+            }
             Uri.fromFile(outputFile)
         } catch (e: Exception) {
             outputFile.delete()
@@ -2205,10 +2054,135 @@ class ConvertProcessor @Inject constructor() {
         }
     }
 
+    private suspend fun writeExcelSheet(
+        pdf: PDDocument, sheet: Sheet, formatter: DataFormatter, scalingMode: String, showGridlines: Boolean
+    ) {
+        currentCoroutineContext().ensureActive()
+        val columnCount = sheet.maxOfOrNull { it.lastCellNum.toInt() } ?: return
+        if (columnCount <= 0) return
+        val paper = PDRectangle(PDRectangle.A4.height, PDRectangle.A4.width)
+        val margin = 40f
+        val width = paper.width - 2 * margin
+        val height = paper.height - 2 * margin - 24f
+        val cellWidth = 95f
+        val padding = 4f
+        val textSize = 9f
+        val lineHeight = 13f
+        val fitWidth = scalingMode == "fit_columns" || scalingMode == "fit_all"
+        val fitHeight = scalingMode == "fit_rows" || scalingMode == "fit_all"
+        val columnsPerPage = if (fitWidth) columnCount else (width / cellWidth).toInt()
+
+        fun fontFor(row: Row) =
+            if (row.rowNum == sheet.firstRowNum) PDType1Font.HELVETICA_BOLD else PDType1Font.HELVETICA
+
+        fun cellLines(row: Row, column: Int): List<String> {
+            val value = formatter.formatCellValue(row.getCell(column))
+            val font = fontFor(row)
+            return value.lines().flatMap { line ->
+                val encoded = try {
+                    font.getStringWidth(line)
+                    line
+                } catch (_: IllegalArgumentException) {
+                    line.map { if (it.code in 32..126) it else '?' }.joinToString("")
+                }
+                wrapWordLine(encoded, font, textSize, cellWidth - 2 * padding)
+            }
+        }
+
+        for (firstColumn in 0 until columnCount step columnsPerPage) {
+            val columns = firstColumn until minOf(firstColumn + columnsPerPage, columnCount)
+            val sectionWidth = columns.count() * cellWidth
+
+            fun rowHeight(cells: List<List<String>>): Float =
+                cells.maxOf { it.size } * lineHeight + 2 * padding
+
+            val heightScale = if (fitHeight) {
+                var totalHeight = 0f
+                for (row in sheet) {
+                    currentCoroutineContext().ensureActive()
+                    totalHeight += rowHeight(columns.map { cellLines(row, it) })
+                }
+                height / totalHeight
+            } else {
+                1f
+            }
+            val scale = minOf(1f, width / sectionWidth, heightScale)
+            val lineStep = lineHeight * scale
+            val inset = padding * scale
+            val availablePageHeight = height + 0.1f
+            var remainingHeight = 0f
+            var content: PDPageContentStream? = null
+
+            fun startPage(): PDPageContentStream {
+                content?.close()
+                val page = PDPage(paper)
+                pdf.addPage(page)
+                return PDPageContentStream(pdf, page).also { stream ->
+                    content = stream
+                    remainingHeight = availablePageHeight
+                    stream.beginText()
+                    stream.setFont(PDType1Font.HELVETICA_BOLD, 12f)
+                    stream.newLineAtOffset(margin, paper.height - margin)
+                    val title = "Sheet: " + sheet.sheetName.map { if (it.code in 32..126) it else '?' }.joinToString("")
+                    stream.showText(title)
+                    stream.endText()
+                }
+            }
+
+            try {
+                for (row in sheet) {
+                    currentCoroutineContext().ensureActive()
+                    val cells = columns.map { cellLines(row, it) }
+                    val lines = cells.maxOf { it.size }
+                    val font = fontFor(row)
+                    var firstLine = 0
+                    while (firstLine < lines) {
+                        val spaceNeeded = (lines - firstLine) * lineStep + inset * 2
+                        val stream = if (content == null || spaceNeeded > remainingHeight) startPage()
+                            else checkNotNull(content)
+                        val count = minOf(
+                            lines - firstLine, ((remainingHeight - inset * 2) / lineStep).toInt().coerceAtLeast(1)
+                        )
+                        val rowHeight = count * lineStep + inset * 2
+                        val top = margin + remainingHeight
+                        cells.forEachIndexed { column, cell ->
+                            val x = margin + column * cellWidth * scale
+                            if (row.rowNum == sheet.firstRowNum) {
+                                stream.setNonStrokingColor(0.9f, 0.92f, 0.96f)
+                                stream.addRect(x, top - rowHeight, cellWidth * scale, rowHeight)
+                                stream.fill()
+                            }
+                            if (showGridlines) {
+                                stream.setStrokingColor(0.75f, 0.75f, 0.75f)
+                                stream.addRect(x, top - rowHeight, cellWidth * scale, rowHeight)
+                                stream.stroke()
+                            }
+                            stream.setNonStrokingColor(0f, 0f, 0f)
+                            for (line in firstLine until minOf(firstLine + count, cell.size)) {
+                                if (cell[line].isEmpty()) continue
+                                stream.beginText()
+                                stream.setFont(font, textSize * scale)
+                                stream.newLineAtOffset(x + inset, top - inset - (line - firstLine + 1) * lineStep + scale)
+                                stream.showText(cell[line])
+                                stream.endText()
+                            }
+                        }
+                        firstLine += count
+                        remainingHeight -= rowHeight
+                    }
+                }
+            } finally {
+                content?.close()
+            }
+        }
+    }
+
     /**
      * Converts a PDF document into a Word (.docx) file by extracting text per page.
      */
-    suspend fun convertPdfToWord(context: Context, uri: Uri): Uri = withContext(Dispatchers.IO) {
+    suspend fun convertPdfToWord(
+        context: Context, uri: Uri, runOcr: Boolean = true, preservePageBreaks: Boolean = true
+    ): Uri = withContext(Dispatchers.IO) {
         val tempInputFile = File.createTempFile("pdf_to_word_", ".pdf", context.cacheDir)
         val outputFile = File(context.cacheDir, "PdfToWord_${System.currentTimeMillis()}.docx")
 
@@ -2226,20 +2200,11 @@ class ConvertProcessor @Inject constructor() {
                     for (pageNum in 1..totalPages) {
                         currentCoroutineContext().ensureActive()
                         val pageText = extractPageTextInternal(
-                            pdfDoc, pageNum, true, stripper, context, strictOcr = true
+                            pdfDoc, pageNum, runOcr, stripper, context, strictOcr = true
                         )
                         hasText = hasText || pageText.isNotBlank()
 
-                        // Page header
-                        val heading = wordDoc.createParagraph()
-                        heading.style = "Heading2"
-                        val headingRun = heading.createRun()
-                        headingRun.isBold = true
-                        headingRun.fontSize = 14
-                        headingRun.setText("Page $pageNum")
-
-                        // Page content
-                        val lines = pageText.split("\n")
+                        val lines = pageText.trimEnd().lines()
                         for (line in lines) {
                             val para = wordDoc.createParagraph()
                             val run = para.createRun()
@@ -2247,13 +2212,16 @@ class ConvertProcessor @Inject constructor() {
                             run.setText(line)
                         }
                         // Page break between pages (except last)
-                        if (pageNum < totalPages) {
+                        if (preservePageBreaks && pageNum < totalPages) {
                             val breakPara = wordDoc.createParagraph()
                             breakPara.isPageBreak = true
                         }
                     }
 
-                    require(hasText) { "No text was found in this PDF." }
+                    require(hasText) {
+                        if (runOcr) "No readable text was found in this PDF."
+                        else "No selectable text was found. Try OCR for a scanned PDF."
+                    }
                     outputFile.outputStream().use { out ->
                         wordDoc.write(out)
                     }
@@ -2722,7 +2690,7 @@ $slideRels
                 if (e is CancellationException || strictOcr) throw e
                 e.printStackTrace()
             }
-        } else if (pageText.trim().isEmpty()) {
+        } else if (pageText.isBlank() && !strictOcr) {
             pageText = "[Page $pageNum skipped - no embedded text found]"
         }
         return pageText
@@ -2815,6 +2783,9 @@ $slideRels
 
                         val sheetName = "Page $pageNum".take(31) // Excel sheet name max 31 chars
                         val sheet = workbook.createSheet(sheetName)
+                        val columnWidths = IntArray(10) { 10 }
+                        val multipleSpaces = Regex("\\s{2,}")
+                        val leadingZero = Regex("0[0-9]+")
 
                         val lines = pageText.split("\n")
                         for ((lineIdx, line) in lines.withIndex()) {
@@ -2825,7 +2796,7 @@ $slideRels
                             val cells = if (line.contains("\t")) {
                                 line.split("\t")
                             } else if (line.contains("  ")) {
-                                line.split(Regex("\\s{2,}"))
+                                line.split(multipleSpaces)
                             } else {
                                 listOf(line)
                             }
@@ -2833,11 +2804,14 @@ $slideRels
                             for ((cellIdx, cellText) in cells.withIndex()) {
                                 val cell = row.createCell(cellIdx)
                                 val trimmed = cellText.trim()
+                                if (cellIdx in columnWidths.indices) {
+                                    columnWidths[cellIdx] = maxOf(columnWidths[cellIdx], trimmed.length.coerceAtMost(58) + 2)
+                                }
                                 // Try to set as number if parseable
                                 val numVal = trimmed.toDoubleOrNull()?.takeIf {
                                     it.isFinite() &&
                                         trimmed.count(Char::isDigit) <= 15 &&
-                                        !trimmed.trimStart('-', '+').matches(Regex("0[0-9]+"))
+                                        !trimmed.trimStart('-', '+').matches(leadingZero)
                                 }
                                 if (numVal != null) {
                                     cell.setCellValue(numVal)
@@ -2847,9 +2821,9 @@ $slideRels
                             }
                         }
 
-                        // Auto-size first 10 columns for readability
-                        for (col in 0 until 10.coerceAtMost(sheet.getRow(0)?.lastCellNum?.toInt() ?: 0)) {
-                            try { sheet.autoSizeColumn(col) } catch (e: Exception) { /* ignore */ }
+                        // Use text lengths already collected during export.
+                        for ((column, width) in columnWidths.withIndex()) {
+                            if (width > 10) sheet.setColumnWidth(column, width * 256)
                         }
                     }
 
@@ -3001,8 +2975,8 @@ $slideRels
     }
 
     private fun getShapeAnchorSafe(shape: org.apache.poi.xslf.usermodel.XSLFShape): android.graphics.RectF? {
-        val anchorXml = getShapeAnchorAndroid(shape)
-        if (anchorXml != null) return anchorXml
+        getShapeAnchorAndroid(shape)?.let { return it }
+        getInheritedPlaceholderAnchor(shape)?.let { return it }
 
         try {
             val anchorAwt = shape.anchor
@@ -3019,6 +2993,15 @@ $slideRels
         }
         Log.w("ConvertProcessor", "Could not get anchor for shape: ${shape.javaClass.simpleName}")
         return null
+    }
+
+    private fun getInheritedPlaceholderAnchor(shape: org.apache.poi.xslf.usermodel.XSLFShape): android.graphics.RectF? {
+        val slide = shape.sheet as? XSLFSlide ?: return null
+        val placeholder = (shape.xmlObject as? CTShape)?.nvSpPr?.nvPr?.ph ?: return null
+        val layoutShape = slide.slideLayout?.getPlaceholder(placeholder)
+        layoutShape?.let { getShapeAnchorAndroid(it) }?.let { return it }
+        val type = layoutShape?.placeholder ?: shape.placeholder ?: return null
+        return slide.slideMaster?.getPlaceholder(type)?.let(::getShapeAnchorAndroid)
     }
 
     private fun getShapeAnchorAndroid(shape: Any): android.graphics.RectF? {

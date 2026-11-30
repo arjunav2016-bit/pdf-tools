@@ -63,6 +63,9 @@
     <string name="select_files">Select files</string>
     <string name="select_your_files">Select your files</string>
     <string name="choose_files">Choose Files</string>
+    <string name="choose_html_file">Choose HTML file</string>
+    <string name="pdf_result_ready">PDF ready</string>
+    <string name="pdfa_candidate_ready">PDF/A candidate ready</string>
     <string name="selected_file">Selected file</string>
     <string name="remove_file">Remove file</string>
     <string name="processing_complete">Processing Complete!</string>
@@ -287,9 +290,9 @@
     <string name="tool_jpg_to_pdf_name">JPG to PDF</string>
     <string name="tool_jpg_to_pdf_desc">Convert JPG images into a PDF document.</string>
     <string name="tool_word_to_pdf_name">WORD to PDF</string>
-    <string name="tool_word_to_pdf_desc">Convert Microsoft Word documents into PDF format.</string>
+    <string name="tool_word_to_pdf_desc">Convert DOCX documents into PDF format.</string>
     <string name="tool_ppt_to_pdf_name">POWERPOINT to PDF</string>
-    <string name="tool_ppt_to_pdf_desc">Convert PowerPoint presentations into PDF format.</string>
+    <string name="tool_ppt_to_pdf_desc">Convert PPTX presentations into PDF format.</string>
     <string name="tool_excel_to_pdf_name">EXCEL to PDF</string>
     <string name="tool_excel_to_pdf_desc">Convert Excel spreadsheets into PDF format.</string>
     <string name="tool_html_to_pdf_name">HTML to PDF</string>
@@ -341,7 +344,7 @@
     <string name="tool_split_pages_total_single">1 page</string>
     <string name="tool_split_pages_total">%1$d pages</string>
     <string name="tool_split_page_range_label">Page Range</string>
-    <string name="tool_split_info_text">Select pages or enter a range to split</string>
+    <string name="tool_split_info_text">Enter a page or range for each output PDF. For example, 1-3, 5 creates two PDFs.</string>
     <string name="tool_split_page_preview">Page Preview</string>
     <string name="tool_split_deselect_all">Deselect All</string>
     <string name="tool_split_select_all">Select All</string>
@@ -467,5 +470,23 @@
     <string name="settings_cache_clear_error">Failed to clear cache: %1$s</string>
     <string name="undo">Undo</string>
     <string name="removed_from_recents">Removed from recents</string>
+    <string name="export_saving">Saving…</string>
+    <string name="export_partial">Saved %1$d of %2$d files. %3$s</string>
+    <string name="export_downloads">Saved to Downloads/PDFTools.</string>
+    <string name="export_saved_to_folder">Saved to the chosen folder.</string>
+    <string name="open_first_result">Open first file</string>
+    <plurals name="split_outputs">
+        <item quantity="one">%d PDF created</item>
+        <item quantity="other">%d PDFs created</item>
+    </plurals>
+    <string name="onboarding_tools_title">Your PDF tools in one place</string>
+    <string name="onboarding_tools_description">Merge, split, scan, and convert documents on your phone.</string>
+    <string name="onboarding_privacy_title">Process PDFs on your device</string>
+    <string name="onboarding_privacy_description">Most tools work offline. Web capture and some OCR language downloads need internet access.</string>
+    <string name="onboarding_skip">Skip</string>
+    <string name="onboarding_back">Back</string>
+    <string name="onboarding_next">Next</string>
+    <string name="onboarding_get_started">Get started</string>
+    <string name="onboarding_progress">Page %1$d of %2$d</string>
 </resources>
 

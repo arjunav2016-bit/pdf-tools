@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.BorderStroke
@@ -45,7 +46,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material.icons.filled.Build
-import androidx.compose.material.icons.filled.Info
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.Switch
@@ -75,7 +75,10 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -93,18 +96,6 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.example.pdftools.R
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.togetherWith
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.foundation.Canvas
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.CornerRadius
@@ -237,24 +228,14 @@ fun ToolScreen(
     val progress by viewModel.progress.collectAsState()
     val pageCount by viewModel.pageCount.collectAsState()
     val pageRangeConfig by viewModel.pageRangeConfig.collectAsState()
-    val pdfToImageConfig by viewModel.pdfToImageConfig.collectAsState()
-    val pdfToPptConfig by viewModel.pdfToPptConfig.collectAsState()
-    val compareConfig by viewModel.compareConfig.collectAsState()
     val favorites by viewModel.favorites.collectAsState()
     var showDestructiveConfirmation by rememberSaveable(tool.id) { mutableStateOf(false) }
     var showCancelConfirmation by remember { mutableStateOf(false) }
 
     val context = LocalContext.current
 
-    // Reset ViewModel state every time this screen enters composition
-    // so re-entering from main menu doesn't show stale results
-    androidx.compose.runtime.DisposableEffect(tool.id) {
+    LaunchedEffect(tool.id, viewModel) {
         viewModel.setActiveTool(tool.id)
-        viewModel.reset()
-        onDispose {
-            viewModel.cancelProcessing()
-            viewModel.resetCurrentRun()
-        }
     }
 
     LaunchedEffect(uiState) {
@@ -270,26 +251,43 @@ fun ToolScreen(
         }
     }
 
-    val filePickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenMultipleDocuments()
-    ) { uris ->
-        if (uris.isNotEmpty() && viewModel.currentToolId == tool.id) {
-            if (tool.id != "html_to_pdf") {
-                viewModel.addFiles(uris)
-            } else {
-                try {
-                    context.contentResolver.openInputStream(uris.first())?.use { input ->
-                        val content = input.bufferedReader().readText()
-                        val currentConfig = viewModel.htmlConfig.value
-                        viewModel.htmlConfig.value = currentConfig.copy(
-                            inputType = "html",
-                            htmlContent = content
-                        )
-                    }
-                } catch (e: Exception) {
-                    e.printStackTrace()
-                }
+    var htmlSource by remember { mutableStateOf<Uri?>(null) }
+    LaunchedEffect(htmlSource) {
+        val source = htmlSource ?: return@LaunchedEffect
+        try {
+            val content = withContext(Dispatchers.IO) {
+                requireNotNull(context.contentResolver.openInputStream(source)) {
+                    "Could not open the selected HTML document."
+                }.bufferedReader().use { it.readText() }
             }
+            viewModel.htmlConfig.value = viewModel.htmlConfig.value.copy(
+                inputType = "html",
+                htmlContent = content
+            )
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            Toast.makeText(context, "Could not open the selected HTML document.", Toast.LENGTH_LONG).show()
+        } finally {
+            if (htmlSource == source) htmlSource = null
+        }
+    }
+
+    val singleFilePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null && viewModel.currentToolId == tool.id) {
+            if (tool.id == "html_to_pdf") htmlSource = uri
+            else viewModel.updateSelectedFiles(listOf(uri))
+        }
+    }
+    val batchFilePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty() && viewModel.currentToolId == tool.id) viewModel.addFiles(uris)
+    }
+    val pickFiles = {
+        val types = toolInputMimeTypes(tool.id)
+        if (tool.id == "jpg_to_pdf" || tool.id == "reduce_image_size") {
+            batchFilePicker.launch(types)
+        } else {
+            singleFilePicker.launch(types)
         }
     }
 
@@ -297,12 +295,11 @@ fun ToolScreen(
     val isProcessing = uiState is ToolUiState.Processing
     val processingState = uiState as? ToolUiState.Processing
     val requiresConfirmation = tool.id in setOf("remove_pages", "redact_pdf", "crop_pdf")
-    val hasToolInput = selectedFiles.isNotEmpty() || (tool.id == "html_to_pdf" && htmlConfig.hasInput)
-    val isActionReady = when (tool.id) {
-        "compare_pdf" -> selectedFiles.isNotEmpty() && compareConfig.fileBUri != null
-        "html_to_pdf" -> htmlConfig.hasInput
-        else -> selectedFiles.isNotEmpty()
-    }
+    val hasToolInput = selectedFiles.isNotEmpty() || (tool.id == "html_to_pdf" && htmlSource == null && htmlConfig.hasInput)
+    val singlePdfOutput = outputUris.singleOrNull()?.takeIf { getOutputExtension(tool, it) == "pdf" }
+    val useSharedPdfResult = isComplete && tool.id !in setOf("compress_pdf", "merge_pdf", "ocr_pdf", "compare_pdf")
+    val canClearEditor = selectedFiles.isNotEmpty() && !isProcessing && !isComplete &&
+        tool.id in setOf("crop_pdf", "rotate_pdf", "add_watermark", "add_page_numbers")
     val showActionButton = hasToolInput && !isComplete
 
     androidx.activity.compose.BackHandler(enabled = isProcessing) {
@@ -384,6 +381,11 @@ fun ToolScreen(
                     }
                 },
                 actions = {
+                    if (canClearEditor) {
+                        IconButton(onClick = viewModel::resetCurrentRun) {
+                            Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.remove_file))
+                        }
+                    }
                     val isFav = favorites.contains(tool.id)
                     IconButton(onClick = { viewModel.toggleFavorite(tool.id) }) {
                         Icon(
@@ -399,867 +401,492 @@ fun ToolScreen(
             )
         }
     ) { innerPadding ->
-        val configuration = androidx.compose.ui.platform.LocalConfiguration.current
-        val isWideScreen = configuration.screenWidthDp >= 600
-
-        if (tool.id == "extract_pages" && selectedFiles.isNotEmpty()) {
-            ExtractPagesSurgicalScreen(
-                tool = tool,
-                viewModel = viewModel,
-                selectedFiles = selectedFiles,
-                pageCount = pageCount,
-                config = pageRangeConfig,
-                isProcessing = isProcessing,
-                isComplete = isComplete,
-                outputUris = outputUris,
-                progress = progress,
-                innerPadding = innerPadding,
-                accentColor = accentColor,
-                containerColor = containerColor
-            )
-        } else if (tool.id == "split_pdf" && selectedFiles.isNotEmpty()) {
-            SplitPdfSurgicalScreen(
-                tool = tool,
-                viewModel = viewModel,
-                selectedFiles = selectedFiles,
-                pageCount = pageCount,
-                config = pageRangeConfig,
-                isProcessing = isProcessing,
-                isComplete = isComplete,
-                outputUris = outputUris,
-                progress = progress,
-                innerPadding = innerPadding,
-                accentColor = accentColor,
-                containerColor = containerColor
-            )
-        } else if (tool.id == "remove_pages" && selectedFiles.isNotEmpty()) {
-            RemovePagesSurgicalScreen(
-                tool = tool,
-                viewModel = viewModel,
-                selectedFiles = selectedFiles,
-                pageCount = pageCount,
-                config = pageRangeConfig,
-                isProcessing = isProcessing,
-                isComplete = isComplete,
-                outputUris = outputUris,
-                progress = progress,
-                innerPadding = innerPadding,
-                accentColor = accentColor,
-                containerColor = containerColor
-            )
-        } else if (tool.id == "organize_pdf" && selectedFiles.isNotEmpty()) {
-            OrganizePdfSurgicalScreen(
-                tool = tool,
-                viewModel = viewModel,
-                selectedFiles = selectedFiles,
-                pageCount = pageCount,
-                isProcessing = isProcessing,
-                isComplete = isComplete,
-                outputUris = outputUris,
-                progress = progress,
-                innerPadding = innerPadding,
-                accentColor = accentColor,
-                containerColor = containerColor
-            )
-        } else if (tool.id == "compress_pdf") {
-            CompressPdfSurgicalScreen(
-                tool = tool,
-                viewModel = viewModel,
-                selectedFiles = selectedFiles,
-                isProcessing = isProcessing,
-                isComplete = isComplete,
-                outputUris = outputUris,
-                progress = progress,
-                innerPadding = innerPadding,
-                accentColor = accentColor,
-                errorMessage = (uiState as? ToolUiState.Error)?.message
-            )
-        } else if (tool.id == "reduce_image_size" && selectedFiles.isNotEmpty()) {
-            ReduceImageSizeSurgicalScreen(
-                tool = tool,
-                viewModel = viewModel,
-                selectedFiles = selectedFiles,
-                isProcessing = isProcessing,
-                isComplete = isComplete,
-                outputUris = outputUris,
-                progress = progress,
-                innerPadding = innerPadding,
-                accentColor = accentColor,
-                containerColor = containerColor
-            )
-        } else if (tool.id == "repair_pdf" && selectedFiles.isNotEmpty()) {
-            RepairPdfSurgicalScreen(
-                tool = tool,
-                viewModel = viewModel,
-                selectedFiles = selectedFiles,
-                isProcessing = isProcessing,
-                isComplete = isComplete,
-                outputUris = outputUris,
-                progress = progress,
-                innerPadding = innerPadding,
-                accentColor = accentColor,
-                containerColor = containerColor
-            )
-        } else if (tool.id == "ocr_pdf" && selectedFiles.isNotEmpty()) {
-            OcrPdfSurgicalScreen(
-                tool = tool,
-                viewModel = viewModel,
-                selectedFiles = selectedFiles,
-                isProcessing = isProcessing,
-                isComplete = isComplete,
-                outputUris = outputUris,
-                progress = progress,
-                innerPadding = innerPadding,
-                accentColor = accentColor,
-                containerColor = containerColor
-            )
-        } else if (tool.id == "compare_pdf") {
-            ComparePdfSurgicalScreen(
-                tool = tool,
-                viewModel = viewModel,
-                selectedFiles = selectedFiles,
-                isProcessing = isProcessing,
-                isComplete = isComplete,
-                outputUris = outputUris,
-                progress = progress,
-                innerPadding = innerPadding,
-                accentColor = accentColor,
-                containerColor = containerColor
-            )
-        } else if (tool.id == "jpg_to_pdf" && selectedFiles.isNotEmpty()) {
-            JpgToPdfSurgicalScreen(
-                tool = tool,
-                viewModel = viewModel,
-                selectedFiles = selectedFiles,
-                isProcessing = isProcessing,
-                isComplete = isComplete,
-                outputUris = outputUris,
-                progress = progress,
-                innerPadding = innerPadding,
-                accentColor = accentColor,
-                containerColor = containerColor
-            )
-        } else if (tool.id == "word_to_pdf" && selectedFiles.isNotEmpty()) {
-            WordToPdfSurgicalScreen(
-                tool = tool,
-                viewModel = viewModel,
-                selectedFiles = selectedFiles,
-                isProcessing = isProcessing,
-                isComplete = isComplete,
-                outputUris = outputUris,
-                progress = progress,
-                innerPadding = innerPadding,
-                accentColor = accentColor,
-                containerColor = containerColor
-            )
-        } else if (tool.id == "pdf_to_word" && selectedFiles.isNotEmpty()) {
-            PdfToWordSurgicalScreen(
-                tool = tool,
-                viewModel = viewModel,
-                selectedFiles = selectedFiles,
-                isProcessing = isProcessing,
-                isComplete = isComplete,
-                outputUris = outputUris,
-                progress = progress,
-                innerPadding = innerPadding,
-                accentColor = accentColor,
-                containerColor = containerColor
-            )
-        } else if (tool.id == "pdf_to_excel" && selectedFiles.isNotEmpty()) {
-            PdfToExcelSurgicalScreen(
-                tool = tool,
-                viewModel = viewModel,
-                selectedFiles = selectedFiles,
-                pageCount = pageCount,
-                isProcessing = isProcessing,
-                isComplete = isComplete,
-                outputUris = outputUris,
-                progress = progress,
-                innerPadding = innerPadding,
-                accentColor = accentColor,
-                containerColor = containerColor
-            )
-        } else if (tool.id == "pdf_to_markdown" && selectedFiles.isNotEmpty()) {
-            PdfToMarkdownSurgicalScreen(
-                tool = tool,
-                viewModel = viewModel,
-                selectedFiles = selectedFiles,
-                isProcessing = isProcessing,
-                isComplete = isComplete,
-                outputUris = outputUris,
-                progress = progress,
-                innerPadding = innerPadding,
-                accentColor = accentColor,
-                containerColor = containerColor
-            )
-        } else if (tool.id == "ppt_to_pdf" && selectedFiles.isNotEmpty()) {
-            PptToPdfSurgicalScreen(
-                tool = tool,
-                viewModel = viewModel,
-                selectedFiles = selectedFiles,
-                isProcessing = isProcessing,
-                isComplete = isComplete,
-                outputUris = outputUris,
-                progress = progress,
-                innerPadding = innerPadding,
-                accentColor = accentColor,
-                containerColor = containerColor
-            )
-        } else if (tool.id == "excel_to_pdf" && selectedFiles.isNotEmpty()) {
-            ExcelToPdfSurgicalScreen(
-                tool = tool,
-                viewModel = viewModel,
-                selectedFiles = selectedFiles,
-                isProcessing = isProcessing,
-                isComplete = isComplete,
-                outputUris = outputUris,
-                progress = progress,
-                innerPadding = innerPadding,
-                accentColor = accentColor,
-                containerColor = containerColor
-            )
-        } else if (tool.id == "pdf_to_jpg" && selectedFiles.isNotEmpty()) {
-            PdfToImageSurgicalScreen(
-                tool = tool,
-                viewModel = viewModel,
-                selectedFiles = selectedFiles,
-                isProcessing = isProcessing,
-                isComplete = isComplete,
-                outputUris = outputUris,
-                progress = progress,
-                innerPadding = innerPadding,
-                accentColor = accentColor,
-                containerColor = containerColor
-            )
-        } else if (tool.id == "pdf_to_ppt" && selectedFiles.isNotEmpty()) {
-            PdfToPptSurgicalScreen(
-                tool = tool,
-                viewModel = viewModel,
-                selectedFiles = selectedFiles,
-                isProcessing = isProcessing,
-                isComplete = isComplete,
-                outputUris = outputUris,
-                progress = progress,
-                innerPadding = innerPadding,
-                accentColor = accentColor,
-                containerColor = containerColor
-            )
-        } else if (tool.id == "pdf_to_pdfa" && selectedFiles.isNotEmpty()) {
-            PdfToPdfaSurgicalScreen(
-                tool = tool,
-                viewModel = viewModel,
-                selectedFiles = selectedFiles,
-                isProcessing = isProcessing,
-                isComplete = isComplete,
-                outputUris = outputUris,
-                progress = progress,
-                innerPadding = innerPadding,
-                accentColor = accentColor,
-                containerColor = containerColor
-            )
-        } else if (tool.id == "merge_pdf") {
-            MergePdfSurgicalScreen(
-
-                tool = tool,
-                viewModel = viewModel,
-                selectedFiles = selectedFiles,
-                isProcessing = isProcessing,
-                isComplete = isComplete,
-                outputUris = outputUris,
-                progress = progress,
-                innerPadding = innerPadding,
-                accentColor = accentColor,
-                errorMessage = (uiState as? ToolUiState.Error)?.message
-            )
-        } else if (tool.id == "protect_pdf" && selectedFiles.isNotEmpty()) {
-            ProtectPdfSurgicalScreen(
-                tool = tool,
-                viewModel = viewModel,
-                selectedFiles = selectedFiles,
-                pageCount = pageCount,
-                isProcessing = isProcessing,
-                isComplete = isComplete,
-                outputUris = outputUris,
-                progress = progress,
-                innerPadding = innerPadding,
-                accentColor = accentColor,
-                containerColor = containerColor
-            )
-        } else if (tool.id == "unlock_pdf" && selectedFiles.isNotEmpty()) {
-            UnlockPdfSurgicalScreen(
-                tool = tool,
-                viewModel = viewModel,
-                selectedFiles = selectedFiles,
-                isProcessing = isProcessing,
-                isComplete = isComplete,
-                outputUris = outputUris,
-                progress = progress,
-                innerPadding = innerPadding,
-                accentColor = accentColor,
-                containerColor = containerColor
-            )
-        } else if (tool.id == "crop_pdf" && selectedFiles.isNotEmpty()) {
-            CropPdfSurgicalScreen(
-                tool = tool,
-                viewModel = viewModel,
-                selectedFiles = selectedFiles,
-                pageCount = pageCount,
-                isProcessing = isProcessing,
-                isComplete = isComplete,
-                outputUris = outputUris,
-                progress = progress,
-                innerPadding = innerPadding,
-                accentColor = accentColor,
-                containerColor = containerColor
-            )
-        } else if (tool.id == "rotate_pdf" && selectedFiles.isNotEmpty()) {
-            RotatePdfSurgicalScreen(
-                tool = tool,
-                viewModel = viewModel,
-                selectedFiles = selectedFiles,
-                pageCount = pageCount,
-                isProcessing = isProcessing,
-                isComplete = isComplete,
-                outputUris = outputUris,
-                progress = progress,
-                innerPadding = innerPadding,
-                accentColor = accentColor,
-                containerColor = containerColor
-            )
-        } else if (tool.id == "add_watermark" && selectedFiles.isNotEmpty()) {
-            WatermarkSurgicalScreen(
-                tool = tool,
-                viewModel = viewModel,
-                selectedFiles = selectedFiles,
-                pageCount = pageCount,
-                isProcessing = isProcessing,
-                isComplete = isComplete,
-                outputUris = outputUris,
-                progress = progress,
-                innerPadding = innerPadding,
-                accentColor = accentColor,
-                containerColor = containerColor
-            )
-        } else if (tool.id == "add_page_numbers" && selectedFiles.isNotEmpty()) {
-            PageNumbersSurgicalScreen(
-                tool = tool,
-                viewModel = viewModel,
-                selectedFiles = selectedFiles,
-                pageCount = pageCount,
-                isProcessing = isProcessing,
-                isComplete = isComplete,
-                outputUris = outputUris,
-                progress = progress,
-                innerPadding = innerPadding,
-                accentColor = accentColor,
-                containerColor = containerColor
-            )
-        } else if (tool.id == "sign_pdf" && selectedFiles.isNotEmpty()) {
-            SignPdfSurgicalScreen(
-                tool = tool,
-                viewModel = viewModel,
-                selectedFiles = selectedFiles,
-                pageCount = pageCount,
-                isProcessing = isProcessing,
-                isComplete = isComplete,
-                outputUris = outputUris,
-                progress = progress,
-                innerPadding = innerPadding,
-                accentColor = accentColor,
-                containerColor = containerColor
-            )
-        } else if (tool.id == "pdf_forms") {
-            PdfFormsSurgicalScreen(
-                tool = tool,
-                viewModel = viewModel,
-                selectedFiles = selectedFiles,
-                isProcessing = isProcessing,
-                isComplete = isComplete,
-                outputUris = outputUris,
-                progress = progress,
-                innerPadding = innerPadding,
-                accentColor = accentColor,
-                containerColor = containerColor,
-                onPickFiles = {
-                    filePickerLauncher.launch(arrayOf("application/pdf"))
-                }
-            )
-        } else if (tool.id == "edit_pdf") {
-            EditPdfSurgicalScreen(
-                tool = tool,
-                viewModel = viewModel,
-                selectedFiles = selectedFiles,
-                isProcessing = isProcessing,
-                isComplete = isComplete,
-                outputUris = outputUris,
-                progress = progress,
-                innerPadding = innerPadding,
-                accentColor = accentColor,
-                containerColor = containerColor,
-                onPickFiles = {
-                    filePickerLauncher.launch(arrayOf("application/pdf"))
-                }
-            )
-        } else if (isWideScreen) {
-            Row(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding)
-                    .padding(horizontal = 20.dp),
-                horizontalArrangement = Arrangement.spacedBy(24.dp)
-            ) {
-                // Left pane: Controls & configurations
-                LazyColumn(
-                    modifier = Modifier
-                        .weight(1.2f)
-                        .fillMaxHeight(),
-                    verticalArrangement = Arrangement.spacedBy(20.dp)
-                ) {
-                    item {
-                        Spacer(modifier = Modifier.height(8.dp))
-                    }
-                    
-                    // Picker zone (when not complete)
-                    if (!isComplete) {
-                        item {
-                            FilePickerZone(
-                                accentColor = accentColor,
-                                onPickFiles = {
-                                    val mimeTypes = when (tool.id) {
-                                        "reduce_image_size", "jpg_to_pdf", "scan_to_pdf" -> arrayOf("image/jpeg", "image/png", "image/webp")
-                                        "html_to_pdf" -> arrayOf("text/html", "text/plain")
-                                        "word_to_pdf" -> arrayOf("application/vnd.openxmlformats-officedocument.wordprocessingml.document", "application/msword")
-                                        "ppt_to_pdf" -> arrayOf("application/vnd.openxmlformats-officedocument.presentationml.presentation", "application/vnd.ms-powerpoint")
-                                        "excel_to_pdf" -> arrayOf("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "application/vnd.ms-excel")
-                                        else -> arrayOf("application/pdf")
-                                    }
-                                    filePickerLauncher.launch(mimeTypes)
-                                }
-                            )
-                        }
-                    }
-
-                    // Selected files
-                    if (selectedFiles.isNotEmpty() && !isComplete && tool.id != "merge_pdf" && tool.id != "pdf_to_jpg" && tool.id != "pdf_to_ppt" && tool.id != "pdf_to_pdfa" && tool.id != "html_to_pdf") {
-                        item {
-                            Text(
-                                text = "Selected Files (${selectedFiles.size})",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
-                        itemsIndexed(selectedFiles) { index, uri ->
-                            FileItem(
-                                fileName = getFileNameFromUri(context, uri),
-                                onRemove = { viewModel.removeFile(index) }
-                            )
-                        }
-                    }
-
-                    // Config
-                    if (hasToolInput || tool.id == "html_to_pdf") {
-                        if (!isComplete) {
-                            item {
-                                ToolConfigSection(tool = tool, viewModel = viewModel, accentColor = accentColor)
-                            }
-                        }
-                    }
-
-                    // Action button
-                    if (showActionButton) {
-                        item {
-                            if (isProcessing) {
-                                Column(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                                ) {
-                                    ShimmerProgressIndicator(
-                                        progress = progress,
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+            Box(Modifier.widthIn(max = 800.dp).fillMaxSize()) {
+                if (useSharedPdfResult && singlePdfOutput != null) {
+                    PdfResultCard(
+                        output = singlePdfOutput,
+                        onAnother = viewModel::resetCurrentRun,
+                        loadPreview = if (tool.id == "protect_pdf") null else {
+                            { uri, index, width -> viewModel.renderPage(context, uri, index, width) }
+                        },
+                        modifier = Modifier.padding(innerPadding).padding(horizontal = 20.dp),
+                        title = if (tool.id == "pdf_to_pdfa") stringResource(R.string.pdfa_candidate_ready)
+                            else stringResource(R.string.pdf_result_ready)
+                    )
+                } else if (tool.id == "extract_pages" && selectedFiles.isNotEmpty()) {
+                    ExtractPagesSurgicalScreen(
+                        tool = tool,
+                        viewModel = viewModel,
+                        selectedFiles = selectedFiles,
+                        pageCount = pageCount,
+                        config = pageRangeConfig,
+                        isProcessing = isProcessing,
+                        isComplete = isComplete,
+                        outputUris = outputUris,
+                        progress = progress,
+                        innerPadding = innerPadding,
+                        accentColor = accentColor,
+                        containerColor = containerColor
+                    )
+                } else if (tool.id == "split_pdf" && selectedFiles.isNotEmpty()) {
+                    SplitPdfSurgicalScreen(
+                        tool = tool,
+                        viewModel = viewModel,
+                        selectedFiles = selectedFiles,
+                        pageCount = pageCount,
+                        config = pageRangeConfig,
+                        isProcessing = isProcessing,
+                        isComplete = isComplete,
+                        outputUris = outputUris,
+                        progress = progress,
+                        innerPadding = innerPadding,
+                        accentColor = accentColor,
+                        containerColor = containerColor
+                    )
+                } else if (tool.id == "remove_pages" && selectedFiles.isNotEmpty()) {
+                    RemovePagesSurgicalScreen(
+                        tool = tool,
+                        viewModel = viewModel,
+                        selectedFiles = selectedFiles,
+                        pageCount = pageCount,
+                        config = pageRangeConfig,
+                        isProcessing = isProcessing,
+                        isComplete = isComplete,
+                        outputUris = outputUris,
+                        progress = progress,
+                        innerPadding = innerPadding,
+                        accentColor = accentColor,
+                        containerColor = containerColor
+                    )
+                } else if (tool.id == "organize_pdf" && selectedFiles.isNotEmpty()) {
+                    OrganizePdfSurgicalScreen(
+                        tool = tool,
+                        viewModel = viewModel,
+                        selectedFiles = selectedFiles,
+                        pageCount = pageCount,
+                        isProcessing = isProcessing,
+                        isComplete = isComplete,
+                        outputUris = outputUris,
+                        progress = progress,
+                        innerPadding = innerPadding,
+                        accentColor = accentColor,
+                        containerColor = containerColor
+                    )
+                } else if (tool.id == "compress_pdf") {
+                    CompressPdfSurgicalScreen(
+                        tool = tool,
+                        viewModel = viewModel,
+                        selectedFiles = selectedFiles,
+                        isProcessing = isProcessing,
+                        isComplete = isComplete,
+                        outputUris = outputUris,
+                        progress = progress,
+                        innerPadding = innerPadding,
+                        accentColor = accentColor,
+                        errorMessage = (uiState as? ToolUiState.Error)?.message
+                    )
+                } else if (tool.id == "reduce_image_size" && selectedFiles.isNotEmpty()) {
+                    ReduceImageSizeSurgicalScreen(
+                        tool = tool,
+                        viewModel = viewModel,
+                        selectedFiles = selectedFiles,
+                        isProcessing = isProcessing,
+                        isComplete = isComplete,
+                        outputUris = outputUris,
+                        progress = progress,
+                        innerPadding = innerPadding,
+                        accentColor = accentColor,
+                        containerColor = containerColor
+                    )
+                } else if (tool.id == "repair_pdf" && selectedFiles.isNotEmpty()) {
+                    RepairPdfSurgicalScreen(
+                        tool = tool,
+                        viewModel = viewModel,
+                        selectedFiles = selectedFiles,
+                        isProcessing = isProcessing,
+                        isComplete = isComplete,
+                        outputUris = outputUris,
+                        progress = progress,
+                        innerPadding = innerPadding,
+                        accentColor = accentColor,
+                        containerColor = containerColor
+                    )
+                } else if (tool.id == "ocr_pdf" && selectedFiles.isNotEmpty()) {
+                    OcrPdfSurgicalScreen(
+                        tool = tool,
+                        viewModel = viewModel,
+                        selectedFiles = selectedFiles,
+                        isProcessing = isProcessing,
+                        isComplete = isComplete,
+                        outputUris = outputUris,
+                        progress = progress,
+                        innerPadding = innerPadding,
+                        accentColor = accentColor,
+                        containerColor = containerColor
+                    )
+                } else if (tool.id == "compare_pdf") {
+                    ComparePdfSurgicalScreen(
+                        tool = tool,
+                        viewModel = viewModel,
+                        selectedFiles = selectedFiles,
+                        isProcessing = isProcessing,
+                        isComplete = isComplete,
+                        outputUris = outputUris,
+                        progress = progress,
+                        innerPadding = innerPadding,
+                        accentColor = accentColor,
+                        containerColor = containerColor
+                    )
+                } else if (tool.id == "jpg_to_pdf" && selectedFiles.isNotEmpty()) {
+                    JpgToPdfSurgicalScreen(
+                        tool = tool,
+                        viewModel = viewModel,
+                        selectedFiles = selectedFiles,
+                        isProcessing = isProcessing,
+                        isComplete = isComplete,
+                        outputUris = outputUris,
+                        progress = progress,
+                        innerPadding = innerPadding,
+                        accentColor = accentColor,
+                        containerColor = containerColor
+                    )
+                } else if (tool.id == "word_to_pdf" && selectedFiles.isNotEmpty()) {
+                    WordToPdfSurgicalScreen(
+                        tool = tool,
+                        viewModel = viewModel,
+                        selectedFiles = selectedFiles,
+                        isProcessing = isProcessing,
+                        isComplete = isComplete,
+                        outputUris = outputUris,
+                        progress = progress,
+                        innerPadding = innerPadding,
+                        accentColor = accentColor,
+                        containerColor = containerColor
+                    )
+                } else if (tool.id == "pdf_to_word" && selectedFiles.isNotEmpty()) {
+                    PdfToWordSurgicalScreen(
+                        tool = tool,
+                        viewModel = viewModel,
+                        selectedFiles = selectedFiles,
+                        isProcessing = isProcessing,
+                        isComplete = isComplete,
+                        outputUris = outputUris,
+                        progress = progress,
+                        innerPadding = innerPadding,
+                        accentColor = accentColor,
+                        containerColor = containerColor
+                    )
+                } else if (tool.id == "pdf_to_excel" && selectedFiles.isNotEmpty()) {
+                    PdfToExcelSurgicalScreen(
+                        tool = tool,
+                        viewModel = viewModel,
+                        selectedFiles = selectedFiles,
+                        pageCount = pageCount,
+                        isProcessing = isProcessing,
+                        isComplete = isComplete,
+                        outputUris = outputUris,
+                        progress = progress,
+                        innerPadding = innerPadding,
+                        accentColor = accentColor,
+                        containerColor = containerColor
+                    )
+                } else if (tool.id == "pdf_to_markdown" && selectedFiles.isNotEmpty()) {
+                    PdfToMarkdownSurgicalScreen(
+                        tool = tool,
+                        viewModel = viewModel,
+                        selectedFiles = selectedFiles,
+                        isProcessing = isProcessing,
+                        isComplete = isComplete,
+                        outputUris = outputUris,
+                        progress = progress,
+                        innerPadding = innerPadding,
+                        accentColor = accentColor,
+                        containerColor = containerColor
+                    )
+                } else if (tool.id == "ppt_to_pdf" && selectedFiles.isNotEmpty()) {
+                    PptToPdfSurgicalScreen(
+                        tool = tool,
+                        viewModel = viewModel,
+                        selectedFiles = selectedFiles,
+                        isProcessing = isProcessing,
+                        isComplete = isComplete,
+                        outputUris = outputUris,
+                        progress = progress,
+                        innerPadding = innerPadding,
+                        accentColor = accentColor,
+                        containerColor = containerColor
+                    )
+                } else if (tool.id == "excel_to_pdf" && selectedFiles.isNotEmpty()) {
+                    ExcelToPdfSurgicalScreen(
+                        tool = tool,
+                        viewModel = viewModel,
+                        selectedFiles = selectedFiles,
+                        isProcessing = isProcessing,
+                        isComplete = isComplete,
+                        outputUris = outputUris,
+                        progress = progress,
+                        innerPadding = innerPadding,
+                        accentColor = accentColor,
+                        containerColor = containerColor
+                    )
+                } else if (tool.id == "pdf_to_jpg" && selectedFiles.isNotEmpty()) {
+                    PdfToImageSurgicalScreen(
+                        tool = tool,
+                        viewModel = viewModel,
+                        selectedFiles = selectedFiles,
+                        isProcessing = isProcessing,
+                        isComplete = isComplete,
+                        outputUris = outputUris,
+                        progress = progress,
+                        innerPadding = innerPadding,
+                        accentColor = accentColor,
+                        containerColor = containerColor
+                    )
+                } else if (tool.id == "pdf_to_ppt" && selectedFiles.isNotEmpty()) {
+                    PdfToPptSurgicalScreen(
+                        tool = tool,
+                        viewModel = viewModel,
+                        selectedFiles = selectedFiles,
+                        isProcessing = isProcessing,
+                        isComplete = isComplete,
+                        outputUris = outputUris,
+                        progress = progress,
+                        innerPadding = innerPadding,
+                        accentColor = accentColor,
+                        containerColor = containerColor
+                    )
+                } else if (tool.id == "pdf_to_pdfa" && selectedFiles.isNotEmpty()) {
+                    PdfToPdfaSurgicalScreen(
+                        tool = tool,
+                        viewModel = viewModel,
+                        selectedFiles = selectedFiles,
+                        isProcessing = isProcessing,
+                        isComplete = isComplete,
+                        outputUris = outputUris,
+                        progress = progress,
+                        innerPadding = innerPadding,
+                        accentColor = accentColor,
+                        containerColor = containerColor
+                    )
+                } else if (tool.id == "merge_pdf") {
+                    MergePdfSurgicalScreen(
+                        tool = tool,
+                        viewModel = viewModel,
+                        selectedFiles = selectedFiles,
+                        isProcessing = isProcessing,
+                        isComplete = isComplete,
+                        outputUris = outputUris,
+                        progress = progress,
+                        innerPadding = innerPadding,
+                        accentColor = accentColor,
+                        containerColor = containerColor,
+                        errorMessage = (uiState as? ToolUiState.Error)?.message
+                    )
+                } else if (tool.id == "protect_pdf" && selectedFiles.isNotEmpty()) {
+                    ProtectPdfSurgicalScreen(
+                        tool = tool,
+                        viewModel = viewModel,
+                        selectedFiles = selectedFiles,
+                        pageCount = pageCount,
+                        isProcessing = isProcessing,
+                        isComplete = isComplete,
+                        outputUris = outputUris,
+                        progress = progress,
+                        innerPadding = innerPadding,
+                        accentColor = accentColor,
+                        containerColor = containerColor
+                    )
+                } else if (tool.id == "unlock_pdf" && selectedFiles.isNotEmpty()) {
+                    UnlockPdfSurgicalScreen(
+                        tool = tool,
+                        viewModel = viewModel,
+                        selectedFiles = selectedFiles,
+                        isProcessing = isProcessing,
+                        isComplete = isComplete,
+                        outputUris = outputUris,
+                        progress = progress,
+                        innerPadding = innerPadding,
+                        accentColor = accentColor,
+                        containerColor = containerColor
+                    )
+                } else if (tool.id == "crop_pdf" && selectedFiles.isNotEmpty()) {
+                    CropPdfSurgicalScreen(
+                        tool = tool,
+                        viewModel = viewModel,
+                        selectedFiles = selectedFiles,
+                        pageCount = pageCount,
+                        isProcessing = isProcessing,
+                        isComplete = isComplete,
+                        outputUris = outputUris,
+                        progress = progress,
+                        innerPadding = innerPadding,
+                        accentColor = accentColor,
+                        containerColor = containerColor
+                    )
+                } else if (tool.id == "rotate_pdf" && selectedFiles.isNotEmpty()) {
+                    RotatePdfSurgicalScreen(
+                        tool = tool,
+                        viewModel = viewModel,
+                        selectedFiles = selectedFiles,
+                        pageCount = pageCount,
+                        isProcessing = isProcessing,
+                        isComplete = isComplete,
+                        outputUris = outputUris,
+                        progress = progress,
+                        innerPadding = innerPadding,
+                        accentColor = accentColor,
+                        containerColor = containerColor
+                    )
+                } else if (tool.id == "add_watermark" && selectedFiles.isNotEmpty()) {
+                    WatermarkSurgicalScreen(
+                        tool = tool,
+                        viewModel = viewModel,
+                        selectedFiles = selectedFiles,
+                        pageCount = pageCount,
+                        isProcessing = isProcessing,
+                        isComplete = isComplete,
+                        outputUris = outputUris,
+                        progress = progress,
+                        innerPadding = innerPadding,
+                        accentColor = accentColor,
+                        containerColor = containerColor
+                    )
+                } else if (tool.id == "add_page_numbers" && selectedFiles.isNotEmpty()) {
+                    PageNumbersSurgicalScreen(
+                        tool = tool,
+                        viewModel = viewModel,
+                        selectedFiles = selectedFiles,
+                        pageCount = pageCount,
+                        isProcessing = isProcessing,
+                        isComplete = isComplete,
+                        outputUris = outputUris,
+                        progress = progress,
+                        innerPadding = innerPadding,
+                        accentColor = accentColor,
+                        containerColor = containerColor
+                    )
+                } else if (tool.id == "sign_pdf" && selectedFiles.isNotEmpty()) {
+                    SignPdfSurgicalScreen(
+                        tool = tool,
+                        viewModel = viewModel,
+                        selectedFiles = selectedFiles,
+                        pageCount = pageCount,
+                        isProcessing = isProcessing,
+                        isComplete = isComplete,
+                        outputUris = outputUris,
+                        progress = progress,
+                        innerPadding = innerPadding,
+                        accentColor = accentColor,
+                        containerColor = containerColor
+                    )
+                } else if (tool.id == "pdf_forms") {
+                    PdfFormsSurgicalScreen(
+                        tool = tool,
+                        viewModel = viewModel,
+                        selectedFiles = selectedFiles,
+                        isProcessing = isProcessing,
+                        isComplete = isComplete,
+                        outputUris = outputUris,
+                        progress = progress,
+                        innerPadding = innerPadding,
+                        accentColor = accentColor,
+                        containerColor = containerColor,
+                        onPickFiles = pickFiles
+                    )
+                } else if (tool.id == "edit_pdf") {
+                    EditPdfSurgicalScreen(
+                        tool = tool,
+                        viewModel = viewModel,
+                        selectedFiles = selectedFiles,
+                        isProcessing = isProcessing,
+                        isComplete = isComplete,
+                        outputUris = outputUris,
+                        progress = progress,
+                        innerPadding = innerPadding,
+                        accentColor = accentColor,
+                        containerColor = containerColor,
+                        onPickFiles = pickFiles
+                    )
+                } else {
+                    Column(
+                        Modifier.fillMaxSize().padding(innerPadding).padding(horizontal = 20.dp)
+                    ) {
+                        LazyColumn(
+                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                            contentPadding = PaddingValues(top = 12.dp, bottom = 16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            if (isComplete) {
+                                item {
+                                    SuccessCard(
+                                        tool = tool,
+                                        outputUris = outputUris,
+                                        onClear = viewModel::resetCurrentRun,
                                         accentColor = accentColor,
-                                        containerColor = containerColor,
-                                        modifier = Modifier.fillMaxWidth()
+                                        containerColor = containerColor
                                     )
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text(
-                                            text = processingState?.statusMessage
-                                                ?: stringResource(R.string.processing_locally),
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                        OutlinedButton(onClick = viewModel::cancelProcessing) {
-                                            Text(stringResource(R.string.cancel))
-                                        }
-                                    }
                                 }
                             } else {
-                                Button(
-                                    onClick = {
-                                        if (requiresConfirmation) {
-                                            showDestructiveConfirmation = true
-                                        } else {
-                                            viewModel.process(tool.id, context)
-                                        }
-                                    },
-                                    enabled = isActionReady,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(56.dp),
-                                    shape = RoundedCornerShape(16.dp),
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = accentColor
+                                item { HeroSection(tool, accentColor, containerColor) }
+                                item {
+                                    FilePickerZone(
+                                        accentColor = accentColor,
+                                        actionLabel = stringResource(
+                                            if (tool.id == "html_to_pdf") R.string.choose_html_file
+                                            else R.string.choose_files
+                                        ),
+                                        enabled = !isProcessing,
+                                        onPickFiles = pickFiles
                                     )
-                                ) {
-                                    if (tool.id == "split_pdf") {
-                                        Icon(
-                                            imageVector = Icons.AutoMirrored.Filled.CallSplit,
-                                            contentDescription = null,
-                                            modifier = Modifier.padding(end = 8.dp)
-                                        )
-                                    } else if (tool.id == "remove_pages") {
-                                        Icon(
-                                            imageVector = Icons.Filled.Delete,
-                                            contentDescription = null,
-                                            modifier = Modifier.padding(end = 8.dp)
-                                        )
-                                    } else if (tool.id == "pdf_to_ppt") {
-                                        Icon(
-                                            imageVector = Icons.Filled.AutoAwesome,
-                                            contentDescription = null,
-                                            modifier = Modifier.padding(end = 8.dp)
-                                        )
-                                    } else if (tool.id == "pdf_to_jpg") {
-                                        Icon(
-                                            imageVector = Icons.Filled.Autorenew,
-                                            contentDescription = null,
-                                            modifier = Modifier.padding(end = 8.dp)
-                                        )
-                                    } else if (tool.id == "redact_pdf") {
-                                        Icon(
-                                            imageVector = Icons.Filled.Lock,
-                                            contentDescription = null,
-                                            modifier = Modifier.padding(end = 8.dp)
+                                }
+                                if (tool.id != "html_to_pdf") {
+                                    itemsIndexed(selectedFiles) { index, uri ->
+                                        FileItem(
+                                            fileName = getFileNameFromUri(context, uri),
+                                            enabled = !isProcessing,
+                                            onRemove = { viewModel.removeFile(index) }
                                         )
                                     }
-                                    val selectedPagesCount = pageRangeConfig.selectedPages.size
-                                    Text(
-                                        text = if (tool.id == "pdf_to_jpg") {
-                                            "Convert to ${pdfToImageConfig.format.uppercase()}"
-                                        } else if (tool.id == "pdf_to_ppt") {
-                                            "Convert to ${pdfToPptConfig.exportFormat.uppercase()}"
-                                        } else if (tool.id == "remove_pages") {
-                                            if (selectedPagesCount == 1) {
-                                                stringResource(R.string.tool_remove_action_button_single)
-                                            } else if (selectedPagesCount > 0) {
-                                                stringResource(R.string.tool_remove_action_button_count, selectedPagesCount)
-                                            } else {
-                                                stringResource(R.string.tool_remove_action_button)
-                                            }
-                                        } else {
-                                            getActionButtonText(tool.id)
-                                        },
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
+                                }
+                                if (hasToolInput || tool.id == "html_to_pdf") {
+                                    item { ToolConfigSection(tool, viewModel, accentColor) }
+                                }
+                                (uiState as? ToolUiState.Error)?.let { error ->
+                                    item { PdfToolError(error.message) }
                                 }
                             }
                         }
-                    }
-                    
-                    item {
-                        Spacer(modifier = Modifier.height(24.dp))
-                    }
-                }
 
-                // Right pane: Hero, results & success card
-                LazyColumn(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight(),
-                    verticalArrangement = Arrangement.spacedBy(20.dp)
-                ) {
-                    item {
-                        Spacer(modifier = Modifier.height(8.dp))
-                        HeroSection(tool = tool, accentColor = accentColor, containerColor = containerColor)
-                    }
-
-                    if (isComplete) {
-                        item {
-                            SuccessCard(
-                                tool = tool,
-                                outputUris = outputUris,
-                                onClear = { viewModel.resetCurrentRun() },
-                                accentColor = accentColor,
-                                containerColor = containerColor
-                            )
-                        }
-                    }
-
-                    // Result display configuration for OCR/Compare when complete
-                    if (isComplete && (tool.id == "ocr_pdf" || tool.id == "compare_pdf")) {
-                        item {
-                            ToolConfigSection(tool = tool, viewModel = viewModel, accentColor = accentColor)
-                        }
-                    }
-                    
-                    item {
-                        Spacer(modifier = Modifier.height(24.dp))
-                    }
-                }
-            }
-        } else {
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding)
-                    .padding(horizontal = 20.dp),
-                verticalArrangement = Arrangement.spacedBy(20.dp)
-            ) {
-                // Hero section
-                item {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    HeroSection(tool = tool, accentColor = accentColor, containerColor = containerColor)
-                }
-
-                // Input File Picker / Success Area
-                item {
-                    AnimatedContent(
-                        targetState = isComplete,
-                        transitionSpec = {
-                            fadeIn(animationSpec = tween(300)) togetherWith fadeOut(animationSpec = tween(300))
-                        },
-                        label = "picker_success_transition"
-                    ) { complete ->
-                        if (complete) {
-                            SuccessCard(
-                                tool = tool,
-                                outputUris = outputUris,
-                                onClear = { viewModel.resetCurrentRun() },
-                                accentColor = accentColor,
-                                containerColor = containerColor
-                            )
-                        } else {
-                            FilePickerZone(
-                                accentColor = accentColor,
-                                onPickFiles = {
-                                    val mimeTypes = when (tool.id) {
-                                        "reduce_image_size", "jpg_to_pdf", "scan_to_pdf" -> arrayOf("image/jpeg", "image/png", "image/webp")
-                                        "html_to_pdf" -> arrayOf("text/html", "text/plain")
-                                        "word_to_pdf" -> arrayOf("application/vnd.openxmlformats-officedocument.wordprocessingml.document", "application/msword")
-                                        "ppt_to_pdf" -> arrayOf("application/vnd.openxmlformats-officedocument.presentationml.presentation", "application/vnd.ms-powerpoint")
-                                        "excel_to_pdf" -> arrayOf("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "application/vnd.ms-excel")
-                                        else -> arrayOf("application/pdf")
-                                    }
-                                    filePickerLauncher.launch(mimeTypes)
-                                }
-                            )
-                        }
-                    }
-                }
-
-                // Selected files (only show when not complete)
-                if (selectedFiles.isNotEmpty() && !isComplete && tool.id != "merge_pdf" && tool.id != "pdf_to_jpg" && tool.id != "pdf_to_ppt" && tool.id != "pdf_to_pdfa" && tool.id != "html_to_pdf") {
-                    item {
-                        Text(
-                            text = "Selected Files (${selectedFiles.size})",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                    itemsIndexed(selectedFiles) { index, uri ->
-                        FileItem(
-                            fileName = getFileNameFromUri(context, uri),
-                            onRemove = { viewModel.removeFile(index) }
-                        )
-                    }
-                }
-
-                // Tool-specific configurations
-                if (hasToolInput || tool.id == "html_to_pdf") {
-                    if (!isComplete) {
-                        item {
-                            ToolConfigSection(tool = tool, viewModel = viewModel, accentColor = accentColor)
-                        }
-                    } else {
-                        // Result display for tool outputs (like OCR or PDF Compare)
-                        if (tool.id == "ocr_pdf" || tool.id == "compare_pdf") {
-                            item {
-                                ToolConfigSection(tool = tool, viewModel = viewModel, accentColor = accentColor)
-                            }
-                        }
-                    }
-                }
-
-                // Action button / Processing bar
-                if (showActionButton) {
-                    item {
-                        Spacer(modifier = Modifier.height(4.dp))
-
-                        if (isProcessing) {
-                            Column(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                ShimmerProgressIndicator(
-                                    progress = progress,
-                                    accentColor = accentColor,
-                                    containerColor = containerColor,
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = processingState?.statusMessage
-                                            ?: stringResource(R.string.processing_locally),
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    OutlinedButton(onClick = viewModel::cancelProcessing) {
-                                        Text(stringResource(R.string.cancel))
-                                    }
-                                }
-                            }
-                        } else {
-                            Button(
-                                onClick = {
-                                    if (requiresConfirmation) {
-                                        showDestructiveConfirmation = true
-                                    } else {
-                                        viewModel.process(tool.id, context)
-                                    }
+                        if (showActionButton) {
+                            PdfToolAction(
+                                action = getActionButtonText(tool.id),
+                                processingLabel = processingState?.statusMessage
+                                    ?: stringResource(R.string.processing_locally),
+                                isProcessing = isProcessing,
+                                progress = progress,
+                                onRun = {
+                                    if (requiresConfirmation) showDestructiveConfirmation = true
+                                    else viewModel.process(tool.id, context)
                                 },
-                                enabled = isActionReady,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(56.dp),
-                                shape = RoundedCornerShape(16.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = accentColor
-                                )
-                            ) {
-                                if (tool.id == "split_pdf") {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Filled.CallSplit,
-                                        contentDescription = null,
-                                        modifier = Modifier.padding(end = 8.dp)
-                                    )
-                                } else if (tool.id == "remove_pages") {
-                                    Icon(
-                                        imageVector = Icons.Filled.Delete,
-                                        contentDescription = null,
-                                        modifier = Modifier.padding(end = 8.dp)
-                                    )
-                                } else if (tool.id == "pdf_to_ppt") {
-                                    Icon(
-                                        imageVector = Icons.Filled.AutoAwesome,
-                                        contentDescription = null,
-                                        modifier = Modifier.padding(end = 8.dp)
-                                    )
-                                } else if (tool.id == "pdf_to_jpg") {
-                                    Icon(
-                                        imageVector = Icons.Filled.Autorenew,
-                                        contentDescription = null,
-                                        modifier = Modifier.padding(end = 8.dp)
-                                    )
-                                }
-                                val selectedPagesCount = pageRangeConfig.selectedPages.size
-                                Text(
-                                    text = if (tool.id == "pdf_to_jpg") {
-                                        "Convert to ${pdfToImageConfig.format.uppercase()}"
-                                    } else if (tool.id == "pdf_to_ppt") {
-                                        "Convert to ${pdfToPptConfig.exportFormat.uppercase()}"
-                                    } else if (tool.id == "remove_pages") {
-                                        if (selectedPagesCount == 1) {
-                                            stringResource(R.string.tool_remove_action_button_single)
-                                        } else if (selectedPagesCount > 0) {
-                                            stringResource(R.string.tool_remove_action_button_count, selectedPagesCount)
-                                        } else {
-                                            stringResource(R.string.tool_remove_action_button)
-                                        }
-                                    } else {
-                                        getActionButtonText(tool.id)
-                                    },
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                            }
+                                onCancel = viewModel::cancelProcessing,
+                                accentColor = accentColor
+                            )
                         }
                     }
-                }
-
-                item {
-                    Spacer(modifier = Modifier.height(24.dp))
                 }
             }
         }
     }
 }
 
-@Composable
-private fun ShimmerProgressIndicator(
-    progress: Float?,
-    accentColor: Color,
-    containerColor: Color,
-    modifier: Modifier = Modifier
-) {
-    val infiniteTransition = rememberInfiniteTransition(label = "shimmer")
-    val translateAnim by infiniteTransition.animateFloat(
-        initialValue = -300f,
-        targetValue = 600f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1500, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "shimmerTranslate"
-    )
-
-    val shimmerBrush = Brush.linearGradient(
-        colors = listOf(
-            accentColor,
-            MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.4f),
-            accentColor
-        ),
-        start = Offset(translateAnim, 0f),
-        end = Offset(translateAnim + 150f, 150f)
-    )
-
-    Canvas(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(8.dp)
-            .clip(RoundedCornerShape(4.dp))
-    ) {
-        // Track
-        drawRoundRect(
-            color = containerColor,
-            cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx())
-        )
-        // Progress / Shimmer
-        if (progress != null) {
-            val progressWidth = size.width * progress
-            drawRoundRect(
-                brush = shimmerBrush,
-                size = Size(progressWidth, size.height),
-                cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx())
-            )
-        } else {
-            // Indeterminate
-            drawRoundRect(
-                brush = shimmerBrush,
-                cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx())
-            )
-        }
-    }
+private fun toolInputMimeTypes(toolId: String): Array<String> = when (toolId) {
+    "reduce_image_size", "jpg_to_pdf", "scan_to_pdf" -> arrayOf("image/jpeg", "image/png", "image/webp")
+    "html_to_pdf" -> arrayOf("text/html", "text/plain")
+    "word_to_pdf" -> arrayOf("application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+    "ppt_to_pdf" -> arrayOf("application/vnd.openxmlformats-officedocument.presentationml.presentation")
+    "excel_to_pdf" -> arrayOf("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "application/vnd.ms-excel")
+    else -> arrayOf("application/pdf")
 }
 
 @Composable
@@ -1678,6 +1305,7 @@ fun MergePdfSurgicalScreen(
     progress: Float?,
     innerPadding: PaddingValues,
     accentColor: Color,
+    containerColor: Color,
     errorMessage: String?
 ) {
     val context = LocalContext.current
@@ -1739,65 +1367,20 @@ fun MergePdfSurgicalScreen(
                         .weight(1f)
                         .padding(horizontal = 20.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
-                    contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp)
+                    contentPadding = PaddingValues(top = 12.dp, bottom = 16.dp)
                 ) {
                     errorMessage?.let { message -> item { PdfToolError(message) } }
+                    if (selectedFiles.isEmpty()) {
+                        item { HeroSection(tool, accentColor, containerColor) }
+                    }
                     item {
-                        val dashedBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(160.dp)
-                                .drawBehind {
-                                    drawRoundRect(
-                                        color = dashedBorderColor,
-                                        style = Stroke(
-                                            width = 1.5.dp.toPx(),
-                                            pathEffect = PathEffect.dashPathEffect(
-                                                floatArrayOf(10.dp.toPx(), 6.dp.toPx()),
-                                                0f
-                                            )
-                                        ),
-                                        cornerRadius = CornerRadius(16.dp.toPx())
-                                    )
-                                }
-                                .clip(RoundedCornerShape(16.dp))
-                                .clickable(enabled = !isProcessing) { filePickerLauncher.launch(arrayOf("application/pdf")) }
-                                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                                .padding(vertical = 24.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(56.dp)
-                                        .clip(CircleShape)
-                                        .background(accentColor.copy(alpha = 0.12f)),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Add,
-                                        contentDescription = "Add Files",
-                                        tint = accentColor,
-                                        modifier = Modifier.size(28.dp)
-                                    )
-                                }
-                                Text(
-                                    text = stringResource(R.string.tool_merge_add_files),
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Text(
-                                    text = stringResource(R.string.tool_merge_add_subtitle),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
-                                )
-                            }
-                        }
+                        FilePickerZone(
+                            accentColor = accentColor,
+                            title = stringResource(R.string.tool_merge_add_subtitle),
+                            actionLabel = stringResource(R.string.tool_merge_add_files),
+                            enabled = !isProcessing,
+                            onPickFiles = { filePickerLauncher.launch(arrayOf("application/pdf")) }
+                        )
                     }
 
                     if (selectedFiles.isNotEmpty()) {
@@ -1907,7 +1490,7 @@ fun MergePdfSurgicalScreen(
                                     )
                                     Spacer(modifier = Modifier.height(2.dp))
                                     Text(
-                                        text = "$formattedSize  ΓÇó  $pageString",
+                            text = "$formattedSize · $pageString",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
                                     )
@@ -1950,7 +1533,8 @@ fun MergePdfSurgicalScreen(
                         progress = progress,
                         onRun = { viewModel.process(tool.id, context) },
                         onCancel = viewModel::cancelProcessing,
-                        modifier = Modifier.padding(horizontal = 20.dp)
+                        modifier = Modifier.padding(horizontal = 20.dp),
+                        accentColor = accentColor
                     )
                 }
             }
@@ -3468,10 +3052,18 @@ fun CompressPdfSurgicalScreen(
                 originalBytes = size
             )
         } else if (selectedFile == null) {
-            FilePickerZone(
-                accentColor = accentColor,
-                onPickFiles = { pickPdf.launch(arrayOf("application/pdf")) }
-            )
+            Column(
+                Modifier.verticalScroll(rememberScrollState()).padding(vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                val container = if (LocalDarkTheme.current) tool.category.darkContainerColor
+                    else tool.category.containerColor
+                HeroSection(tool, accentColor, container)
+                FilePickerZone(
+                    accentColor = accentColor,
+                    onPickFiles = { pickPdf.launch(arrayOf("application/pdf")) }
+                )
+            }
         } else {
             Column(
                 Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(vertical = 12.dp),
@@ -3546,7 +3138,8 @@ fun CompressPdfSurgicalScreen(
                 isProcessing = isProcessing,
                 progress = progress,
                 onRun = { viewModel.process(tool.id, context) },
-                onCancel = viewModel::cancelProcessing
+                onCancel = viewModel::cancelProcessing,
+                accentColor = accentColor
             )
         }
     }
@@ -5124,25 +4717,9 @@ fun JpgToPdfSurgicalScreen(
                                 else -> "Auto (Same as image)"
                             }
 
-                            OutlinedTextField(
-                                value = displaySizeName,
-                                onValueChange = {},
-                                readOnly = true,
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(12.dp),
-                                trailingIcon = {
-                                    IconButton(onClick = { pageSizeExpanded = !pageSizeExpanded }) {
-                                        Icon(
-                                            imageVector = if (pageSizeExpanded) Icons.Filled.ArrowDropUp else Icons.Filled.ArrowDropDown,
-                                            contentDescription = "Page Size Selector"
-                                        )
-                                    }
-                                },
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedBorderColor = accentColor,
-                                    unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant
-                                )
-                            )
+                            ImagePdfOptionButton(displaySizeName, pageSizeExpanded) {
+                                pageSizeExpanded = !pageSizeExpanded
+                            }
 
                             DropdownMenu(
                                 expanded = pageSizeExpanded,
@@ -5319,25 +4896,9 @@ fun JpgToPdfSurgicalScreen(
                                 else -> "${config.maxSizeMb} MB"
                             }
 
-                            OutlinedTextField(
-                                value = displaySize,
-                                onValueChange = {},
-                                readOnly = true,
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(12.dp),
-                                trailingIcon = {
-                                    IconButton(onClick = { maxSizeExpanded = !maxSizeExpanded }) {
-                                        Icon(
-                                            imageVector = if (maxSizeExpanded) Icons.Filled.ArrowDropUp else Icons.Filled.ArrowDropDown,
-                                            contentDescription = "Max Size Selector"
-                                        )
-                                    }
-                                },
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedBorderColor = accentColor,
-                                    unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant
-                                )
-                            )
+                            ImagePdfOptionButton(displaySize, maxSizeExpanded) {
+                                maxSizeExpanded = !maxSizeExpanded
+                            }
 
                             DropdownMenu(
                                 expanded = maxSizeExpanded,
@@ -5484,6 +5045,23 @@ fun JpgToPdfSurgicalScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ImagePdfOptionButton(value: String, expanded: Boolean, onClick: () -> Unit) {
+    OutlinedButton(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface)
+    ) {
+        Text(value, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+        Icon(
+            imageVector = if (expanded) Icons.Filled.ArrowDropUp else Icons.Filled.ArrowDropDown,
+            contentDescription = null
+        )
     }
 }
 
@@ -5653,7 +5231,7 @@ fun PdfToWordSurgicalScreen(
                                     )
                                 }
                                 Text(
-                                    text = "Conversion Quality",
+                                    text = "Text extraction",
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.onSurface
@@ -5720,7 +5298,7 @@ fun PdfToWordSurgicalScreen(
                             ) {
                                 Icon(
                                     imageVector = Icons.Filled.AspectRatio,
-                                    contentDescription = "Layout logic",
+                                    contentDescription = null,
                                     tint = wordBlue,
                                     modifier = Modifier.size(20.dp)
                                 )
@@ -5728,14 +5306,14 @@ fun PdfToWordSurgicalScreen(
 
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Layout Logic",
+                                    text = "Page breaks",
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                                 Spacer(modifier = Modifier.height(4.dp))
                                 Text(
-                                    text = "Keep Original Layout",
+                                    text = "Start a new Word page for each PDF page",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -5776,9 +5354,9 @@ fun PdfToWordSurgicalScreen(
                             )
                             Text(
                                 text = if (config.conversionMode == "ocr") {
-                                    "OCR Mode is best for scanned PDFs and image-only pages. It extracts readable text before creating the editable Word document."
+                                    "OCR uses on-device text recognition for pages without selectable text."
                                 } else {
-                                    "Standard Mode is best for editable forms and text-heavy contracts. It preserves fonts and formatting with high accuracy. For handwritten notes or flat images, switch to OCR."
+                                    "Standard uses selectable text from the PDF. Choose OCR for scanned pages. Word output contains editable text in a simple layout."
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurface,
@@ -6065,7 +5643,7 @@ fun WordToPdfSurgicalScreen(
                                 modifier = Modifier.size(22.dp)
                             )
                             Text(
-                                text = "Convert Microsoft Word files locally. Tuning layout, compression, and text extraction options enables higher output precision and searchability.",
+                                text = "Convert DOCX paragraphs, tables, and embedded images into a PDF.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -6074,7 +5652,7 @@ fun WordToPdfSurgicalScreen(
 
                     // 3. Layout Options Header
                     Text(
-                        text = "Fidelity Configuration",
+                        text = "Text formatting",
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -6109,14 +5687,14 @@ fun WordToPdfSurgicalScreen(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Maintain Original Layout",
+                                    text = "Keep basic formatting",
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                                 Spacer(modifier = Modifier.height(4.dp))
                                 Text(
-                                    text = "Preserve fonts, alignment, margins, and exact paragraph spacing.",
+                                    text = "Keep headings, bold text, and italics.",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -6137,7 +5715,7 @@ fun WordToPdfSurgicalScreen(
 
                     // 4. Quality & Processing Header
                     Text(
-                        text = "Quality & post-processing",
+                        text = "Images",
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -6199,60 +5777,6 @@ fun WordToPdfSurgicalScreen(
                                     }
                                 }
                             }
-                        }
-                    }
-
-                    // OCR Checkbox Card
-                    Card(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                viewModel.wordToPdfConfig.value = config.copy(runOcr = !config.runOcr)
-                            },
-                        shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(
-                            containerColor = if (config.runOcr) {
-                                accentColor.copy(alpha = 0.12f)
-                            } else {
-                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.2f)
-                            }
-                        ),
-                        border = BorderStroke(
-                            1.dp,
-                            if (config.runOcr) accentColor else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
-                        )
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(16.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Perform OCR on Conversion",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text(
-                                    text = "Extract and index searchable text layers from images embedded in the document.",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            Checkbox(
-                                checked = config.runOcr,
-                                onCheckedChange = { value ->
-                                    viewModel.wordToPdfConfig.value = config.copy(runOcr = value)
-                                },
-                                colors = CheckboxDefaults.colors(
-                                    checkedColor = accentColor,
-                                    checkmarkColor = Color.White
-                                )
-                            )
                         }
                     }
 
@@ -6615,7 +6139,7 @@ fun ExcelToPdfSurgicalScreen(
                         "fit_columns" -> "Fit All Columns on One Page"
                         "fit_rows" -> "Fit All Rows on One Page"
                         "fit_all" -> "Fit Entire Sheet on One Page"
-                        else -> "No Scaling (Original Size)"
+                        else -> "Fixed cell size"
                     }
 
                     Box(modifier = Modifier.fillMaxWidth()) {
@@ -6682,7 +6206,7 @@ fun ExcelToPdfSurgicalScreen(
                                 "fit_columns" to ("Fit Columns on Page" to "Compresses horizontally so every column fits"),
                                 "fit_rows" to ("Fit Rows on Page" to "Compresses vertically so every row fits"),
                                 "fit_all" to ("Fit Entire Sheet on One Page" to "Packs columns and rows onto a single page"),
-                                "no_scaling" to ("No Scaling (Original size)" to "Renders cell tables at original dimensions")
+                                "no_scaling" to ("Fixed cell size" to "Keeps consistent cell sizes and splits wide tables across pages")
                             )
 
                             options.forEach { (mode, info) ->
@@ -6921,27 +6445,20 @@ fun PptToPdfSurgicalScreen(
         selectedFile?.let { getFileNameFromUri(context, it) } ?: ""
     }
 
-    // Load slide count and preview texts
-    var slideCount by remember { mutableStateOf<Int?>(null) }
-    var slidePreviewTexts by remember { mutableStateOf<List<String>>(emptyList()) }
+    var slidePreviewTexts by remember(selectedFile) { mutableStateOf<List<String>?>(null) }
+    var firstPreviewSlide by remember(selectedFile) { mutableStateOf(1) }
+    val slideCount = slidePreviewTexts?.size
+    val lastPreviewSlide = minOf(firstPreviewSlide + 11, slideCount ?: 0)
+    val canConvert = config.slideRange == "all" || config.selectedSlides.isNotEmpty()
+    val showPreviews = config.slideRange == "custom" && !isProcessing && !isComplete
     LaunchedEffect(selectedFile) {
-        selectedFile?.let { uri ->
-            launch {
-                slideCount = viewModel.getSlideCount(context, uri)
-            }
-            launch {
-                slidePreviewTexts = viewModel.getSlidePreviewTexts(context, uri)
-            }
-            launch {
-                viewModel.preparePptPreview(context, uri)
-            }
-        }
+        slidePreviewTexts = selectedFile?.let { viewModel.getSlidePreviewTexts(context, it) }
     }
-
-    DisposableEffect(selectedFile) {
-        onDispose {
-            viewModel.cancelPptPreview()
+    DisposableEffect(selectedFile, showPreviews, firstPreviewSlide, lastPreviewSlide) {
+        if (showPreviews && selectedFile != null && firstPreviewSlide <= lastPreviewSlide) {
+            viewModel.preparePptPreview(context, selectedFile, firstPreviewSlide..lastPreviewSlide)
         }
+        onDispose { viewModel.cancelPptPreview() }
     }
 
     Box(
@@ -7343,22 +6860,39 @@ fun PptToPdfSurgicalScreen(
                                                 }
                                             }
 
+                                            if (totalSlides > 12) {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    TextButton(
+                                                        enabled = firstPreviewSlide > 1,
+                                                        onClick = { firstPreviewSlide -= 12 }
+                                                    ) { Text("Previous") }
+                                                    Text("$firstPreviewSlide–$lastPreviewSlide of $totalSlides")
+                                                    TextButton(
+                                                        enabled = lastPreviewSlide < totalSlides,
+                                                        onClick = { firstPreviewSlide += 12 }
+                                                    ) { Text("Next") }
+                                                }
+                                            }
                                             // 3-column Slide Grid with text previews
                                             Column(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
                                             ) {
-                                                val rows = (totalSlides + 2) / 3
+                                                val rows = (lastPreviewSlide - firstPreviewSlide + 3) / 3
                                                 for (row in 0 until rows) {
                                                     Row(
                                                         modifier = Modifier.fillMaxWidth(),
                                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                                                     ) {
                                                         for (col in 0 until 3) {
-                                                            val slideNum = row * 3 + col + 1
-                                                            if (slideNum <= totalSlides) {
+                                                            val slideNum = firstPreviewSlide + row * 3 + col
+                                                            if (slideNum <= lastPreviewSlide) {
                                                                 val isSelected = slideNum in config.selectedSlides
-                                                                val previewText = slidePreviewTexts.getOrNull(slideNum - 1) ?: ""
+                                                                val previewText = slidePreviewTexts?.getOrNull(slideNum - 1) ?: ""
                                                                 Card(
                                                                     modifier = Modifier
                                                                         .weight(1f)
@@ -7405,7 +6939,7 @@ fun PptToPdfSurgicalScreen(
                                                                             ) {
                                                                                 PdfPagePreview(
                                                                                     uri = previewPdfUri,
-                                                                                    pageIndex = slideNum - 1,
+                                                                                    pageIndex = slideNum - firstPreviewSlide,
                                                                                     loadThumbnail = { u, idx, w ->
                                                                                         viewModel.renderPage(context, u, idx, w)
                                                                                     },
@@ -7682,6 +7216,7 @@ fun PptToPdfSurgicalScreen(
                     ) {
                         Button(
                             onClick = { viewModel.process(tool.id, context) },
+                            enabled = canConvert,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(56.dp),
@@ -7813,26 +7348,8 @@ private fun buildRangeString(slides: Set<Int>): String {
 /**
  * Parses a custom slide range string into a set of 1-indexed slide numbers.
  */
-private fun parseCustomSlideRange(range: String, totalSlides: Int): Set<Int> {
-    if (totalSlides <= 0 || range.isBlank()) return emptySet()
-    val result = mutableSetOf<Int>()
-    val parts = range.split(",").map { it.trim() }
-    for (part in parts) {
-        if (part.contains("-")) {
-            val bounds = part.split("-").map { it.trim().toIntOrNull() }
-            if (bounds.size == 2 && bounds[0] != null && bounds[1] != null) {
-                val start = bounds[0]!!.coerceIn(1, totalSlides)
-                val end = bounds[1]!!.coerceIn(1, totalSlides)
-                result.addAll(start..end)
-            }
-        } else {
-            part.toIntOrNull()?.let { num ->
-                if (num in 1..totalSlides) result.add(num)
-            }
-        }
-    }
-    return result
-}
+private fun parseCustomSlideRange(range: String, totalSlides: Int): Set<Int> =
+    PageRangeUtils.parsePageRanges(range, totalSlides).mapTo(hashSetOf()) { it + 1 }
 
 private fun getFileSize(context: Context, uri: Uri): Long {
     var size = 0L
@@ -8107,10 +7624,10 @@ fun PdfToPptSurgicalScreen(
     }
 
     val filePickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenMultipleDocuments()
-    ) { uris ->
-        if (uris.isNotEmpty() && viewModel.currentToolId == tool.id) {
-            viewModel.updateSelectedFiles(uris)
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null && viewModel.currentToolId == tool.id) {
+            viewModel.updateSelectedFiles(listOf(uri))
         }
     }
 
@@ -8326,10 +7843,10 @@ fun PdfToPdfaSurgicalScreen(
     }
 
     val filePickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenMultipleDocuments()
-    ) { uris ->
-        if (uris.isNotEmpty() && viewModel.currentToolId == tool.id) {
-            viewModel.updateSelectedFiles(uris)
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null && viewModel.currentToolId == tool.id) {
+            viewModel.updateSelectedFiles(listOf(uri))
         }
     }
 

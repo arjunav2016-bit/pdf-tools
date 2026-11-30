@@ -15,7 +15,10 @@ import com.example.pdftools.data.UserPreferencesRepository
 import com.example.pdftools.data.OcrModelManager
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -186,8 +189,9 @@ class ToolViewModel @Inject constructor(
      * when closing a surgical screen or dismissing a success card.
      */
     fun resetCurrentRun() {
-        processingJob?.cancel()
+        val job = processingJob
         processingJob = null
+        job?.cancel()
         cancelPptPreview()
         _uiState.value = ToolUiState.Idle
         _selectedFiles.value = emptyList()
@@ -286,55 +290,64 @@ class ToolViewModel @Inject constructor(
     }
 
     // PPT helper methods
-    suspend fun getSlideCount(context: Context, uri: Uri): Int {
-        return pdfProcessor.getSlideCount(context, uri)
-    }
-
     suspend fun getSlidePreviewTexts(context: Context, uri: Uri): List<String> {
         return pdfProcessor.getSlidePreviewTexts(context, uri)
     }
 
-    fun preparePptPreview(context: Context, uri: Uri) {
-        pptPreviewJob?.cancel()
+    fun preparePptPreview(context: Context, uri: Uri, slides: IntRange) {
+        cancelPptPreview()
         _pptPreviewProgress.value = 0f
-        _pptPreviewPdfUri.value = null
-        pptPreviewJob = viewModelScope.launch {
+        pptPreviewJob = viewModelScope.launch(start = CoroutineStart.LAZY) {
+            val owner = coroutineContext[Job]
             try {
                 val previewUri = pdfProcessor.convertPptToPdf(
                     context = context,
                     uri = uri,
+                    slideRange = "custom",
+                    selectedSlides = slides.toSet(),
+                    quality = "low",
                     onProgress = { progress ->
-                        _pptPreviewProgress.value = progress
+                        viewModelScope.launch {
+                            if (pptPreviewJob === owner && owner?.isActive == true) {
+                                _pptPreviewProgress.value = progress
+                            }
+                        }
                     }
                 )
+                ensureActive()
                 _pptPreviewPdfUri.value = previewUri
             } catch (e: CancellationException) {
-                _pptPreviewPdfUri.value = null
                 throw e
             } catch (e: Exception) {
-                _pptPreviewPdfUri.value = null
+                if (pptPreviewJob === owner) _pptPreviewPdfUri.value = null
             } finally {
-                _pptPreviewProgress.value = null
+                if (pptPreviewJob === owner) _pptPreviewProgress.value = null
             }
+        }.also { job ->
+            pptPreviewJob = job
+            job.start()
         }
     }
 
     fun cancelPptPreview() {
-        pptPreviewJob?.cancel()
+        val job = pptPreviewJob
         pptPreviewJob = null
+        job?.cancel()
         _pptPreviewProgress.value = null
         _pptPreviewPdfUri.value = null
     }
 
     fun cancelProcessing() {
-        processingJob?.cancel()
+        val job = processingJob
         processingJob = null
+        job?.cancel()
         cancelPptPreview()
         _progress.value = null
         _uiState.value = ToolUiState.Idle
     }
 
     fun process(toolId: String, context: Context) {
+        if (processingJob?.isActive == true) return
         val files = selectedFiles.value
         if (files.isEmpty() && toolId != "html_to_pdf") {
             _uiState.value = ToolUiState.Error("No files selected")
@@ -343,7 +356,9 @@ class ToolViewModel @Inject constructor(
 
         _progress.value = null
         _uiState.value = ToolUiState.Processing(statusMessage = "Preparing files...")
-        processingJob = viewModelScope.launch {
+        cancelPptPreview()
+        val job = viewModelScope.launch(start = CoroutineStart.LAZY) {
+            val owner = coroutineContext[Job]
             try {
                 when (toolId) {
                     "merge_pdf" -> {
@@ -371,9 +386,14 @@ class ToolViewModel @Inject constructor(
                         onProcessingSuccess(toolId, context, result)
                     }
                     "jpg_to_pdf" -> {
+                        val config = jpgToPdfConfig.value
                         val result = pdfProcessor.convertImagesToPdf(
                             context = context,
                             uris = files,
+                            pageSize = config.pageSize,
+                            orientation = config.orientation,
+                            margin = config.margin,
+                            maxSizeMb = config.maxSizeMb,
                             onProgress = progressReporter("Converting images")
                         )
                         onProcessingSuccess(toolId, context, result)
@@ -393,8 +413,8 @@ class ToolViewModel @Inject constructor(
                         onProcessingSuccessMultiple(toolId, context, results)
                     }
                     "split_pdf" -> {
-                        val result = pdfProcessor.splitPdf(context, files.first(), pageRangeConfig.value.pageRange)
-                        onProcessingSuccess(toolId, context, result)
+                        val results = pdfProcessor.splitPdf(context, files.first(), pageRangeConfig.value.pageRange)
+                        onProcessingSuccessMultiple(toolId, context, results)
                     }
                     "remove_pages" -> {
                         val result = pdfProcessor.removePages(context, files.first(), pageRangeConfig.value.pageRange)
@@ -557,6 +577,7 @@ class ToolViewModel @Inject constructor(
                     }
                     "ocr_pdf" -> {
                         val text = pdfProcessor.ocrPdf(context, files.first())
+                        ensureActive()
                         ocrConfig.value = ocrConfig.value.copy(ocrResultText = text)
                         _outputUris.value = emptyList()
                         _uiState.value = ToolUiState.Success(emptyList())
@@ -571,6 +592,7 @@ class ToolViewModel @Inject constructor(
                         val pages = if (c.compareVisual) {
                             pdfProcessor.findVisualDifferences(context, files.first(), fileB)
                         } else emptyList()
+                        ensureActive()
                         compareConfig.value = c.copy(diffLines = diffs, visualDifferences = pages)
                         _outputUris.value = emptyList()
                         _uiState.value = ToolUiState.Success(emptyList())
@@ -597,7 +619,10 @@ class ToolViewModel @Inject constructor(
                         onProcessingSuccess(toolId, context, result)
                     }
                     "word_to_pdf" -> {
-                        val result = pdfProcessor.convertWordToPdf(context, files.first())
+                        val config = wordToPdfConfig.value
+                        val result = pdfProcessor.convertWordToPdf(
+                            context, files.first(), config.maintainLayout, config.imageQuality
+                        )
                         onProcessingSuccess(toolId, context, result)
                     }
                     "ppt_to_pdf" -> {
@@ -616,11 +641,17 @@ class ToolViewModel @Inject constructor(
                         onProcessingSuccess(toolId, context, result)
                     }
                     "excel_to_pdf" -> {
-                        val result = pdfProcessor.convertExcelToPdf(context, files.first())
+                        val config = excelToPdfConfig.value
+                        val result = pdfProcessor.convertExcelToPdf(
+                            context, files.first(), config.convertMode, config.scalingMode, config.showGridlines
+                        )
                         onProcessingSuccess(toolId, context, result)
                     }
                     "pdf_to_word" -> {
-                        val result = pdfProcessor.convertPdfToWord(context, files.first())
+                        val config = pdfToWordConfig.value
+                        val result = pdfProcessor.convertPdfToWord(
+                            context, files.first(), config.conversionMode == "ocr", config.keepOriginalLayout
+                        )
                         onProcessingSuccess(toolId, context, result)
                     }
                     "pdf_to_ppt" -> {
@@ -692,20 +723,29 @@ class ToolViewModel @Inject constructor(
                     }
                 }
             } catch (e: CancellationException) {
-                _progress.value = null
-                _uiState.value = ToolUiState.Idle
+                if (processingJob === owner) {
+                    _progress.value = null
+                    _uiState.value = ToolUiState.Idle
+                }
+                throw e
             } catch (e: OutOfMemoryError) {
-                System.gc()
-                _uiState.value = ToolUiState.Error("This PDF is too large to process safely on this device. Try a smaller file or fewer pages.")
+                if (processingJob === owner) {
+                    _uiState.value = ToolUiState.Error("This file is too large to process safely. Try a smaller file or fewer pages.")
+                }
             } catch (e: Exception) {
-                _uiState.value = ToolUiState.Error(e.message ?: "An error occurred during processing")
+                if (processingJob === owner) {
+                    _uiState.value = ToolUiState.Error(e.message ?: "An error occurred during processing")
+                }
             } finally {
-                processingJob = null
+                if (processingJob === owner) processingJob = null
             }
         }
+        processingJob = job
+        job.start()
     }
 
-    private fun onProcessingSuccess(toolId: String, context: Context, uri: Uri) {
+    private suspend fun onProcessingSuccess(toolId: String, context: Context, uri: Uri) {
+        currentCoroutineContext().ensureActive()
         val fileName = getFileName(context, uri)
         recentFilesRepository.addRecent(fileName, toolId, uri.toString())
         _outputUris.value = listOf(uri)
@@ -713,7 +753,8 @@ class ToolViewModel @Inject constructor(
         _uiState.value = ToolUiState.Success(listOf(uri))
     }
 
-    private fun onProcessingSuccessMultiple(toolId: String, context: Context, uris: List<Uri>) {
+    private suspend fun onProcessingSuccessMultiple(toolId: String, context: Context, uris: List<Uri>) {
+        currentCoroutineContext().ensureActive()
         if (uris.isNotEmpty()) {
             val fileName = getFileName(context, uris.first())
             recentFilesRepository.addRecent(fileName, toolId, uris.first().toString())
@@ -724,14 +765,13 @@ class ToolViewModel @Inject constructor(
     }
 
     private fun progressReporter(statusPrefix: String): (Float) -> Unit {
-        return ProcessorProgressReporter(statusPrefix)
-    }
-
-    private inner class ProcessorProgressReporter(
-        private val statusPrefix: String
-    ) : (Float) -> Unit {
-        override fun invoke(value: Float) {
-            reportProgress(statusPrefix, value)
+        val owner = processingJob
+        return { value ->
+            viewModelScope.launch {
+                if (processingJob === owner && owner?.isActive == true) {
+                    reportProgress(statusPrefix, value)
+                }
+            }
         }
     }
 

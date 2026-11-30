@@ -5,7 +5,6 @@ import android.net.Uri
 import com.tom_roush.pdfbox.io.MemoryUsageSetting
 import com.tom_roush.pdfbox.multipdf.PDFMergerUtility
 import com.tom_roush.pdfbox.pdmodel.PDDocument
-import com.tom_roush.pdfbox.pdmodel.PDPage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -41,19 +40,22 @@ class OrganizeProcessor @Inject constructor() {
             for ((index, uri) in uris.withIndex()) {
                 currentCoroutineContext().ensureActive()
                 val tempFile = File.createTempFile("merge_input_", ".pdf", context.cacheDir)
-                context.contentResolver.openInputStream(uri)?.use { input ->
+                tempFiles.add(tempFile)
+                val input = requireNotNull(context.contentResolver.openInputStream(uri)) {
+                    "PDF ${index + 1} could not be opened."
+                }
+                input.use {
                     tempFile.outputStream().use { output ->
                         input.copyTo(output)
                     }
                 }
-                tempFiles.add(tempFile)
                 merger.addSource(tempFile)
                 onProgress?.invoke((index + 1f) / (uris.size + 1f))
             }
             
             outputFile.outputStream().use { outputStream ->
                 merger.destinationStream = outputStream
-                merger.mergeDocuments(MemoryUsageSetting.setupTempFileOnly())
+                merger.mergeDocuments(MemoryUsageSetting.setupTempFileOnly().setTempDir(context.cacheDir))
             }
             onProgress?.invoke(1f)
             
@@ -69,11 +71,44 @@ class OrganizeProcessor @Inject constructor() {
     }
 
     /**
-     * Splits a PDF by returning a new document containing only the selected pages.
+     * Produces a separate PDF for each comma-separated page range.
      */
-    suspend fun splitPdf(context: Context, uri: Uri, pageRange: String): Uri = withContext(Dispatchers.IO) {
+    suspend fun splitPdf(context: Context, uri: Uri, pageRange: String): List<Uri> = withContext(Dispatchers.IO) {
+        val outputs = mutableListOf<File>()
+        val input = requireNotNull(context.contentResolver.openInputStream(uri)) { "Could not open the PDF." }
+        try {
+            val cache = MemoryUsageSetting.setupTempFileOnly().setTempDir(context.cacheDir)
+            input.use {
+                PDDocument.load(it, cache).use { original ->
+                    val groups = PageRangeUtils.parsePageRangeGroups(pageRange, original.numberOfPages)
+                    for ((index, group) in groups.withIndex()) {
+                        currentCoroutineContext().ensureActive()
+                        val file = File.createTempFile("Split_${index + 1}_", ".pdf", context.cacheDir)
+                        outputs.add(file)
+                        PDDocument(cache).use { piece ->
+                            for (pageIndex in group) {
+                                currentCoroutineContext().ensureActive()
+                                val page = original.getPage(pageIndex)
+                                piece.importPage(page).resources = page.resources
+                            }
+                            piece.save(file)
+                        }
+                    }
+                }
+            }
+            outputs.map(Uri::fromFile)
+        } catch (e: Exception) {
+            outputs.forEach { it.delete() }
+            throw e
+        }
+    }
+
+    /**
+     * Copies selected pages into a single new PDF.
+     */
+    suspend fun extractPages(context: Context, uri: Uri, pageRange: String): Uri = withContext(Dispatchers.IO) {
         val tempInputFile = File.createTempFile("split_input_", ".pdf", context.cacheDir)
-        val outputFile = File(context.cacheDir, "Split_${System.currentTimeMillis()}.pdf")
+        val outputFile = File.createTempFile("Extracted_", ".pdf", context.cacheDir)
         
         try {
             context.contentResolver.openInputStream(uri)?.use { input ->
@@ -84,19 +119,15 @@ class OrganizeProcessor @Inject constructor() {
             
             PDDocument.load(tempInputFile).use { doc ->
                 val totalPages = doc.numberOfPages
-                val selectedPages = PageRangeUtils.parsePageRanges(pageRange, totalPages)
+                val selectedPages = PageRangeUtils.parsePageRanges(pageRange, totalPages).toHashSet()
                 
                 if (selectedPages.isEmpty()) {
                     throw IllegalArgumentException("Please enter a valid page range (e.g., 1-3, 5) within the document's bounds (1-$totalPages).")
                 }
                 
-                // Keep selected pages by removing all complement pages from back to front
-                val allPages = (0 until totalPages).toList()
-                val pagesToRemove = allPages.filter { it !in selectedPages }
-                val sortedToRemove = pagesToRemove.sortedDescending()
-                
-                for (index in sortedToRemove) {
-                    doc.removePage(index)
+                for (index in totalPages - 1 downTo 0) {
+                    currentCoroutineContext().ensureActive()
+                    if (index !in selectedPages) doc.removePage(index)
                 }
                 
                 doc.save(outputFile)
@@ -151,17 +182,6 @@ class OrganizeProcessor @Inject constructor() {
         } finally {
             tempInputFile.delete()
         }
-    }
-
-    /**
-     * Extracts selected pages from a PDF into a new file.
-     */
-    suspend fun extractPages(context: Context, uri: Uri, pageRange: String): Uri = withContext(Dispatchers.IO) {
-        if (pageRange.trim().isEmpty()) {
-            throw IllegalArgumentException("Please enter a page range to extract (e.g., 1-3, 5).")
-        }
-        // Under the hood, this works exactly like splitting: keeping only the specified page range
-        splitPdf(context, uri, pageRange)
     }
 
     /**
@@ -233,14 +253,15 @@ class OrganizeProcessor @Inject constructor() {
             PDDocument.load(tempInputFile).use { originalDoc ->
                 PDDocument().use { outDoc ->
                     for (transform in pageTransforms) {
+                        currentCoroutineContext().ensureActive()
                         val originalIdx = transform.originalIndex
-                        if (originalIdx in 0 until originalDoc.numberOfPages) {
-                            val originalPage = originalDoc.getPage(originalIdx)
-                            val importedPage = outDoc.importPage(originalPage)
-                            // Accumulate rotation
-                            val newRotation = (importedPage.rotation + transform.rotation) % 360
-                            importedPage.rotation = newRotation
+                        require(originalIdx in 0 until originalDoc.numberOfPages) {
+                            "Page ${originalIdx + 1} is outside this PDF."
                         }
+                        val originalPage = originalDoc.getPage(originalIdx)
+                        val importedPage = outDoc.importPage(originalPage)
+                        importedPage.resources = originalPage.resources
+                        importedPage.rotation = Math.floorMod(importedPage.rotation + transform.rotation, 360)
                     }
                     outDoc.save(outputFile)
                 }

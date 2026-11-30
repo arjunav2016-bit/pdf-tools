@@ -1,6 +1,5 @@
 package com.example.pdftools
 
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -15,8 +14,10 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDecorator
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberNavBackStack
+import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.ui.NavDisplay
 import com.example.pdftools.ui.screens.ComingSoonScreen
 import com.example.pdftools.ui.screens.MainScreen
@@ -41,8 +42,13 @@ fun MainNavigation() {
 
     val backStack = rememberNavBackStack(startDestination)
 
-    AnimatedContent(
-        targetState = backStack.lastOrNull(),
+    NavDisplay(
+        backStack = backStack,
+        onBack = { backStack.removeLastOrNull() },
+        entryDecorators = listOf(
+            rememberSaveableStateHolderNavEntryDecorator(),
+            rememberViewModelStoreNavEntryDecorator()
+        ),
         transitionSpec = {
             (fadeIn(animationSpec = tween(durationMillis = 250)) +
                     slideInVertically(
@@ -56,71 +62,65 @@ fun MainNavigation() {
                         )
             )
         },
-        label = "NavDisplayTransition"
-    ) {
-        NavDisplay(
-            backStack = backStack,
-            onBack = { backStack.removeLastOrNull() },
-            entryProvider = entryProvider {
-                entry<Onboarding> {
-                    OnboardingScreen(
-                        onFinished = {
-                            navigationViewModel.setOnboardingCompleted {
-                                backStack.clear()
-                                backStack.add(Main)
-                            }
-                        },
-                        modifier = Modifier.safeDrawingPadding()
-                    )
-                }
-
-                entry<Main> {
-                    MainScreen(
-                        onToolClick = { tool ->
-                            if (tool.id == "scan_to_pdf") {
-                                backStack.add(ScanFlow)
-                            } else {
-                                backStack.add(ToolDetail(toolId = tool.id))
-                            }
-                        },
-                        onSettingsClick = { backStack.add(Settings) },
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
-
-                entry<Settings> {
-                    SettingsScreen(
-                        onBack = { backStack.removeLastOrNull() },
-                        modifier = Modifier.safeDrawingPadding()
-                    )
-                }
-
-                entry<ScanFlow> {
-                    ScanFlowScreen(
-                        onBack = { backStack.removeLastOrNull() },
-                        modifier = Modifier.safeDrawingPadding()
-                    )
-                }
-
-                entry<ToolDetail> { key ->
-                    val tool = navigationViewModel.getToolById(key.toolId)
-                    if (tool != null) {
-                        if (tool.isImplemented) {
-                            ToolScreen(
-                                tool = tool,
-                                onBack = { backStack.removeLastOrNull() },
-                                modifier = Modifier.safeDrawingPadding()
-                            )
-                        } else {
-                            ComingSoonScreen(
-                                tool = tool,
-                                onBack = { backStack.removeLastOrNull() },
-                                modifier = Modifier.safeDrawingPadding()
-                            )
+        entryProvider = entryProvider {
+            entry<Onboarding> {
+                OnboardingScreen(
+                    onFinished = {
+                        navigationViewModel.setOnboardingCompleted {
+                            backStack.clear()
+                            backStack.add(Main)
                         }
+                    },
+                    modifier = Modifier.safeDrawingPadding()
+                )
+            }
+
+            entry<Main> {
+                MainScreen(
+                    onToolClick = { tool ->
+                        if (tool.id == "scan_to_pdf") {
+                            backStack.add(ScanFlow)
+                        } else {
+                            backStack.add(ToolDetail(toolId = tool.id))
+                        }
+                    },
+                    onSettingsClick = { backStack.add(Settings) },
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+
+            entry<Settings> {
+                SettingsScreen(
+                    onBack = { backStack.removeLastOrNull() },
+                    modifier = Modifier.safeDrawingPadding()
+                )
+            }
+
+            entry<ScanFlow> {
+                ScanFlowScreen(
+                    onBack = { backStack.removeLastOrNull() },
+                    modifier = Modifier.safeDrawingPadding()
+                )
+            }
+
+            entry<ToolDetail> { key ->
+                val tool = navigationViewModel.getToolById(key.toolId)
+                if (tool != null) {
+                    if (tool.isImplemented) {
+                        ToolScreen(
+                            tool = tool,
+                            onBack = { backStack.removeLastOrNull() },
+                            modifier = Modifier.safeDrawingPadding()
+                        )
+                    } else {
+                        ComingSoonScreen(
+                            tool = tool,
+                            onBack = { backStack.removeLastOrNull() },
+                            modifier = Modifier.safeDrawingPadding()
+                        )
                     }
                 }
             }
-        )
-    }
+        }
+    )
 }

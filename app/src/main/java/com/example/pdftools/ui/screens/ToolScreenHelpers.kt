@@ -6,6 +6,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.widget.Toast
@@ -17,7 +18,9 @@ import androidx.core.content.FileProvider
 import com.example.pdftools.data.PdfTool
 import java.io.File
 import java.util.Locale
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
 /**
@@ -104,48 +107,88 @@ internal fun shareOutputUris(context: Context, tool: PdfTool, uris: List<Uri>) {
     }
 }
 
-internal fun saveOutputUrisToDownloads(context: Context, tool: PdfTool, uris: List<Uri>) {
+internal data class ExportResult(val saved: Int, val error: String? = null)
+
+internal suspend fun saveOutputUris(
+    context: Context,
+    tool: PdfTool,
+    uris: List<Uri>,
+    directory: Uri?
+): ExportResult = withContext(Dispatchers.IO) {
+    val resolver = context.contentResolver
+    val parent = directory?.let {
+        DocumentsContract.buildDocumentUriUsingTree(it, DocumentsContract.getTreeDocumentId(it))
+    }
+    val timestamp = System.currentTimeMillis()
+    var saved = 0
     try {
-        val resolver = context.contentResolver
-        var count = 0
-        
-        uris.forEachIndexed { index, uri ->
-            val file = File(uri.path ?: "")
+        for ((index, uri) in uris.withIndex()) {
+            ensureActive()
             val extension = getOutputExtension(tool, uri)
             val mimeType = getOutputMimeType(tool, uri)
-            val displayTitle = if (tool.id == "pdf_to_jpg") "Page_${index + 1}_${System.currentTimeMillis()}.$extension" else "${tool.name.replace(" ", "_")}_${System.currentTimeMillis()}.$extension"
-            
-            file.inputStream().use { inputStream ->
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    val contentValues = ContentValues().apply {
-                        put(MediaStore.MediaColumns.DISPLAY_NAME, displayTitle)
+            val prefix = when (tool.id) {
+                "pdf_to_jpg" -> "Page_${index + 1}"
+                else -> tool.name.replace(Regex("[^A-Za-z0-9_-]+"), "_")
+            }
+            val name = if (uris.size > 1 && tool.id != "pdf_to_jpg") {
+                "${prefix}_${index + 1}_$timestamp.$extension"
+            } else {
+                "${prefix}_$timestamp.$extension"
+            }
+
+            val input = checkNotNull(resolver.openInputStream(uri)) { "The result file is unavailable." }
+            input.use {
+                val destination = (if (parent != null) {
+                    DocumentsContract.createDocument(resolver, parent, mimeType, name)
+                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    val values = ContentValues().apply {
+                        put(MediaStore.MediaColumns.DISPLAY_NAME, name)
                         put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
                         put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/PDFTools")
+                        put(MediaStore.MediaColumns.IS_PENDING, 1)
                     }
-                    val collection = MediaStore.Downloads.EXTERNAL_CONTENT_URI
-                    val destUri = resolver.insert(collection, contentValues) ?: throw Exception("Failed to create Downloads entry")
-                    
-                    resolver.openOutputStream(destUri)?.use { outputStream ->
-                        inputStream.copyTo(outputStream)
-                    }
-                    count++
+                    resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
                 } else {
-                    val downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-                    val pdfToolsDir = File(downloadsDir, "PDFTools")
-                    pdfToolsDir.mkdirs()
-                    val destFile = File(pdfToolsDir, displayTitle)
-                    
-                    destFile.outputStream().use { outputStream ->
-                        inputStream.copyTo(outputStream)
+                    null
+                }) ?: error("Could not create the destination file.")
+                var complete = false
+                try {
+                    val output = checkNotNull(resolver.openOutputStream(destination)) {
+                        "Could not write the destination file."
                     }
-                    count++
+                    output.use {
+                        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                        while (true) {
+                            ensureActive()
+                            val size = input.read(buffer)
+                            if (size < 0) break
+                            output.write(buffer, 0, size)
+                        }
+                    }
+                    ensureActive()
+                    if (parent == null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        val values = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
+                        check(resolver.update(destination, values, null, null) > 0) {
+                            "Could not publish the downloaded file."
+                        }
+                    }
+                    complete = true
+                    saved++
+                } finally {
+                    if (!complete) {
+                        runCatching {
+                            if (parent == null) resolver.delete(destination, null, null)
+                            else DocumentsContract.deleteDocument(resolver, destination)
+                        }
+                    }
                 }
             }
         }
-        
-        Toast.makeText(context, "Successfully exported $count file(s) to Downloads/PDFTools", Toast.LENGTH_LONG).show()
-    } catch (e: Exception) {
-        Toast.makeText(context, "Export failed: ${e.localizedMessage}", Toast.LENGTH_LONG).show()
+        ExportResult(saved)
+    } catch (error: CancellationException) {
+        throw error
+    } catch (error: Exception) {
+        ExportResult(saved, error.localizedMessage ?: "Could not save the result.")
     }
 }
 

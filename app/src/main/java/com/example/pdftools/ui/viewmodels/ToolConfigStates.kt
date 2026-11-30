@@ -193,8 +193,7 @@ data class JpgToPdfConfig(
 
 data class WordToPdfConfig(
     val maintainLayout: Boolean = true,
-    val imageQuality: String = "medium", // "low", "medium", "high"
-    val runOcr: Boolean = false
+    val imageQuality: String = "medium" // "low", "medium", "high"
 )
 
 data class PdfToWordConfig(

@@ -17,9 +17,12 @@ import com.example.pdftools.data.OcrModuleStatus
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -29,6 +32,9 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.mockito.kotlin.mock
+import org.mockito.kotlin.anyOrNull
+import org.mockito.kotlin.doSuspendableAnswer
+import org.mockito.kotlin.eq
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
 import org.robolectric.RobolectricTestRunner
@@ -380,6 +386,44 @@ class ToolViewModelTest {
     }
 
     @Test
+    fun cancelAndRetryIgnoresLateFailureAndDuplicateTaps() = runTest {
+        val input = listOf(Uri.parse("file:///tmp/one.pdf"), Uri.parse("file:///tmp/two.pdf"))
+        val output = Uri.parse("file:///tmp/merged.pdf")
+        val finishCancelledRun = CompletableDeferred<Unit>()
+        val finishRetry = CompletableDeferred<Unit>()
+        var runs = 0
+        whenever(pdfProcessor.mergePdfs(eq(context), eq(input), anyOrNull())).doSuspendableAnswer {
+            val onProgress = it.getArgument<((Float) -> Unit)?>(2)
+            if (++runs == 1) {
+                withContext(NonCancellable) {
+                    finishCancelledRun.await()
+                    onProgress?.invoke(1f)
+                    error("Cancelled run finished late")
+                }
+            } else {
+                finishRetry.await()
+                output
+            }
+        }
+        viewModel.addFiles(input)
+        viewModel.process("merge_pdf", context)
+        mainDispatcherRule.dispatcher.scheduler.runCurrent()
+        viewModel.process("merge_pdf", context)
+        assertEquals(1, runs)
+        viewModel.cancelProcessing()
+        viewModel.process("merge_pdf", context)
+        mainDispatcherRule.dispatcher.scheduler.runCurrent()
+        finishCancelledRun.complete(Unit)
+        mainDispatcherRule.dispatcher.scheduler.runCurrent()
+        assertEquals(2, runs)
+        assertTrue(viewModel.uiState.value is ToolUiState.Processing)
+        assertNull(viewModel.progress.value)
+        finishRetry.complete(Unit)
+        mainDispatcherRule.dispatcher.scheduler.runCurrent()
+        assertEquals(ToolUiState.Success(listOf(output)), viewModel.uiState.value)
+    }
+
+    @Test
     fun preparePptPreviewUpdatesProgressAndUri() = runTest {
         val input = Uri.parse("file:///tmp/input.pptx")
         val output = Uri.parse("file:///tmp/output.pdf")
@@ -387,9 +431,9 @@ class ToolViewModelTest {
         whenever(pdfProcessor.convertPptToPdf(
             context = org.mockito.kotlin.any(),
             uri = org.mockito.kotlin.any(),
-            slideRange = org.mockito.kotlin.any(),
+            slideRange = org.mockito.kotlin.eq("custom"),
             customRange = org.mockito.kotlin.any(),
-            selectedSlides = org.mockito.kotlin.any(),
+            selectedSlides = org.mockito.kotlin.eq(setOf(4, 5, 6)),
             slidesPerPage = org.mockito.kotlin.any(),
             includeNotes = org.mockito.kotlin.any(),
             quality = org.mockito.kotlin.any(),
@@ -407,11 +451,12 @@ class ToolViewModelTest {
             }
         }
 
-        viewModel.preparePptPreview(context, input)
+        viewModel.preparePptPreview(context, input, 4..6)
         mainDispatcherRule.dispatcher.scheduler.advanceUntilIdle()
 
         assertEquals(output, viewModel.pptPreviewPdfUri.value)
-        assertEquals(listOf(null, 0.0f, 0.5f, null), progressValues)
+        assertEquals(0.0f, progressValues.first { it != null })
+        assertNull(progressValues.last())
 
         job.cancel()
     }
@@ -511,9 +556,9 @@ class ToolViewModelTest {
         whenever(pdfProcessor.convertPptToPdf(
             context = org.mockito.kotlin.any(),
             uri = org.mockito.kotlin.any(),
-            slideRange = org.mockito.kotlin.any(),
+            slideRange = org.mockito.kotlin.eq("custom"),
             customRange = org.mockito.kotlin.any(),
-            selectedSlides = org.mockito.kotlin.any(),
+            selectedSlides = org.mockito.kotlin.eq(setOf(4, 5, 6)),
             slidesPerPage = org.mockito.kotlin.any(),
             includeNotes = org.mockito.kotlin.any(),
             quality = org.mockito.kotlin.any(),
@@ -524,7 +569,7 @@ class ToolViewModelTest {
             output
         }
 
-        viewModel.preparePptPreview(context, input)
+        viewModel.preparePptPreview(context, input, 4..6)
 
         // Cancel it immediately
         viewModel.cancelPptPreview()
@@ -542,9 +587,9 @@ class ToolViewModelTest {
         whenever(pdfProcessor.convertPptToPdf(
             context = org.mockito.kotlin.any(),
             uri = org.mockito.kotlin.any(),
-            slideRange = org.mockito.kotlin.any(),
+            slideRange = org.mockito.kotlin.eq("custom"),
             customRange = org.mockito.kotlin.any(),
-            selectedSlides = org.mockito.kotlin.any(),
+            selectedSlides = org.mockito.kotlin.eq(setOf(4, 5, 6)),
             slidesPerPage = org.mockito.kotlin.any(),
             includeNotes = org.mockito.kotlin.any(),
             quality = org.mockito.kotlin.any(),
@@ -555,7 +600,7 @@ class ToolViewModelTest {
             output
         }
 
-        viewModel.preparePptPreview(context, input)
+        viewModel.preparePptPreview(context, input, 4..6)
         mainDispatcherRule.dispatcher.scheduler.advanceUntilIdle()
 
         // State flows should be updated to successful values

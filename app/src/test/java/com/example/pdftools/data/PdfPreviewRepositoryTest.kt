@@ -10,6 +10,7 @@ import com.tom_roush.pdfbox.pdmodel.PDPage
 import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
 import java.io.File
 import java.io.FileOutputStream
+import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
@@ -57,6 +58,22 @@ class PdfPreviewRepositoryTest {
             assertEquals(120, first.width)
             assertTrue(first.height > first.width)
             assertSame(first, second)
+        } finally {
+            pdf.delete()
+        }
+    }
+
+    @Test
+    fun concurrentTallPreviewRequestsShareABoundedBitmap() = runTest {
+        val pdf = createPdf(pageCount = 1, height = 10_000f)
+        try {
+            val uri = Uri.fromFile(pdf)
+            val first = async { repository.renderPage(context, uri, pageIndex = 0, width = 4000) }
+            val second = async { repository.renderPage(context, uri, pageIndex = 0, width = 4000) }
+            val preview = first.await()
+            assertSame(preview, second.await())
+            assertTrue(preview.height in 2047..2048)
+            assertTrue(preview.width in 40..41)
         } finally {
             pdf.delete()
         }
@@ -209,11 +226,11 @@ class PdfPreviewRepositoryTest {
         }
     }
 
-    private fun createPdf(pageCount: Int): File {
+    private fun createPdf(pageCount: Int, height: Float = 400f): File {
         val file = File(context.cacheDir, "preview_${System.nanoTime()}.pdf")
         PDDocument().use { doc ->
             repeat(pageCount) {
-                doc.addPage(PDPage(PDRectangle(200f, 400f)))
+                doc.addPage(PDPage(PDRectangle(200f, height)))
             }
             doc.save(file)
         }

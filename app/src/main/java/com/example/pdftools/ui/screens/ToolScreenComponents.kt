@@ -4,41 +4,37 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.os.Build
 import android.widget.Toast
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.scaleIn
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudUpload
-import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.InsertDriveFile
-import androidx.compose.material.icons.filled.OpenInNew
-import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -50,17 +46,16 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -81,6 +76,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.pdftools.R
 import com.example.pdftools.data.PdfTool
+import kotlinx.coroutines.launch
 
 /**
  * Data class for organizing pages in the Organize PDF tool.
@@ -111,39 +107,31 @@ internal fun HeroSection(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(20.dp),
+            .padding(16.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .size(56.dp)
+                    .size(40.dp)
                     .clip(CircleShape)
                     .background(accentColor.copy(alpha = 0.15f)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = tool.icon,
-                    contentDescription = tool.name,
+                    contentDescription = null,
                     tint = accentColor,
-                    modifier = Modifier.size(28.dp)
+                    modifier = Modifier.size(22.dp)
                 )
             }
 
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = tool.name,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = tool.description,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
+            Text(
+                text = tool.description,
+                modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface
+            )
         }
     }
 }
@@ -154,13 +142,16 @@ internal fun HeroSection(
 @Composable
 internal fun FilePickerZone(
     accentColor: Color,
+    title: String = stringResource(R.string.select_your_files),
+    actionLabel: String = stringResource(R.string.choose_files),
+    enabled: Boolean = true,
     onPickFiles: () -> Unit
 ) {
     val borderColor = accentColor.copy(alpha = 0.4f)
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(180.dp)
+            .heightIn(min = 168.dp)
             .drawBehind {
                 drawRoundRect(
                     color = borderColor,
@@ -175,7 +166,8 @@ internal fun FilePickerZone(
                 )
             }
             .clip(RoundedCornerShape(20.dp))
-            .background(MaterialTheme.colorScheme.surfaceContainerLow),
+            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+            .padding(16.dp),
         contentAlignment = Alignment.Center
     ) {
         Column(
@@ -184,26 +176,28 @@ internal fun FilePickerZone(
         ) {
             Icon(
                 imageVector = Icons.Filled.CloudUpload,
-                contentDescription = stringResource(R.string.select_files),
+                contentDescription = null,
                 tint = accentColor,
                 modifier = Modifier.size(48.dp)
             )
             Text(
-                text = stringResource(R.string.select_your_files),
+                text = title,
                 style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurface
+                color = MaterialTheme.colorScheme.onSurface,
+                textAlign = TextAlign.Center
             )
             FilledTonalButton(
                 onClick = onPickFiles,
+                enabled = enabled,
                 shape = RoundedCornerShape(12.dp)
             ) {
                 Icon(
                     imageVector = Icons.Filled.Add,
-                    contentDescription = stringResource(R.string.choose_files),
+                    contentDescription = null,
                     modifier = Modifier.size(18.dp)
                 )
                 Spacer(modifier = Modifier.width(6.dp))
-                Text(stringResource(R.string.choose_files))
+                Text(actionLabel)
             }
         }
     }
@@ -215,6 +209,7 @@ internal fun FilePickerZone(
 @Composable
 internal fun FileItem(
     fileName: String,
+    enabled: Boolean = true,
     onRemove: () -> Unit
 ) {
     Card(
@@ -227,12 +222,12 @@ internal fun FileItem(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+                .padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(
                 imageVector = Icons.Filled.InsertDriveFile,
-                contentDescription = stringResource(R.string.selected_file),
+                contentDescription = null,
                 tint = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.size(24.dp)
             )
@@ -246,7 +241,7 @@ internal fun FileItem(
             )
             IconButton(
                 onClick = onRemove,
-                modifier = Modifier.size(32.dp)
+                enabled = enabled
             ) {
                 Icon(
                     imageVector = Icons.Filled.Close,
@@ -273,198 +268,110 @@ internal fun SuccessCard(
 ) {
     val context = LocalContext.current
     val hasOutputFiles = outputUris.isNotEmpty()
-    var triggerAnimation by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) {
-        triggerAnimation = true
-    }
-
-    val scale by animateFloatAsState(
-        targetValue = if (triggerAnimation) 1f else 0f,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = Spring.StiffnessLow
-        ),
-        label = "scale"
-    )
-
-    val particleProgress by animateFloatAsState(
-        targetValue = if (triggerAnimation) 1f else 0f,
-        animationSpec = tween(durationMillis = 800, easing = FastOutSlowInEasing),
-        label = "particles"
-    )
-
-    val particles = remember {
-        List(15) {
-            val angle = Math.random() * 2 * Math.PI
-            val speed = 50f + Math.random().toFloat() * 150f
-            val radius = 4f + Math.random().toFloat() * 6f
-            Triple(angle, speed, radius)
+    val scope = rememberCoroutineScope()
+    var saving by remember(outputUris) { mutableStateOf(false) }
+    var saveResult by remember(outputUris) { mutableStateOf<ExportResult?>(null) }
+    var savedToDownloads by remember(outputUris) { mutableStateOf(false) }
+    fun export(directory: Uri?) {
+        if (saving) return
+        saving = true
+        saveResult = null
+        savedToDownloads = directory == null
+        scope.launch {
+            try {
+                saveResult = saveOutputUris(context, tool, outputUris, directory)
+            } finally {
+                saving = false
+            }
         }
     }
+    val chooseFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) {
+        if (it != null) export(it)
+    }
 
-    AnimatedVisibility(
-        visible = true,
-        enter = fadeIn(tween(400)) + scaleIn(tween(400))
+    Card(
+        modifier = modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
     ) {
-        Card(
-            modifier = modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(24.dp),
-            colors = CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-            ),
-            elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
-        ) {
+        BoxWithConstraints {
+            // A parent list already handles scrolling when it leaves the card's height unbounded.
+            val scrollModifier = if (constraints.hasBoundedHeight) {
+                Modifier.verticalScroll(rememberScrollState())
+            } else {
+                Modifier
+            }
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(16.dp)
+                modifier = scrollModifier.fillMaxWidth().padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Box(
-                    modifier = Modifier.size(120.dp),
-                    contentAlignment = Alignment.Center
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // Canvas for particles
-                    if (particleProgress > 0f && particleProgress < 1f) {
-                        val primaryColor = MaterialTheme.colorScheme.primary
-                        val secondaryColor = MaterialTheme.colorScheme.secondary
-                        Canvas(modifier = Modifier.fillMaxSize()) {
-                            val center = Offset(size.width / 2, size.height / 2)
-                            particles.forEach { (angle, speed, radius) ->
-                                val distance = speed * particleProgress
-                                val x = center.x + (distance * Math.cos(angle)).toFloat()
-                                val y = center.y + (distance * Math.sin(angle)).toFloat()
-                                val alpha = 1f - particleProgress
-                                drawCircle(
-                                    color = if (Math.random() > 0.5) primaryColor else secondaryColor,
-                                    radius = radius * (1f - particleProgress * 0.5f),
-                                    center = Offset(x, y),
-                                    alpha = alpha
-                                )
-                            }
-                        }
-                    }
-
                     Box(
-                        modifier = Modifier
-                            .size(64.dp)
-                            .graphicsLayer {
-                                scaleX = scale
-                                scaleY = scale
-                            }
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.primaryContainer),
+                        modifier = Modifier.size(40.dp).background(containerColor, CircleShape),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.CheckCircle,
-                            contentDescription = stringResource(R.string.processing_complete),
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(36.dp)
+                        Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = accentColor)
+                    }
+                    Text(
+                        text = stringResource(R.string.processing_complete),
+                        style = MaterialTheme.typography.titleLarge
+                    )
+                }
+                if (tool.id == "pdf_to_jpg" && hasOutputFiles) {
+                    Text(
+                        text = pluralStringResource(
+                            R.plurals.converted_pages_to_images,
+                            outputUris.size,
+                            outputUris.size
+                        ),
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
+                if (tool.id == "split_pdf" && hasOutputFiles) {
+                    Text(
+                        text = pluralStringResource(R.plurals.split_outputs, outputUris.size, outputUris.size),
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
+                if (hasOutputFiles) {
+                    Button(
+                        onClick = {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) export(null)
+                            else chooseFolder.launch(null)
+                        },
+                        enabled = !saving,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    ) {
+                        Text(stringResource(if (saving) R.string.export_saving else R.string.export))
+                    }
+                    saveResult?.let { result ->
+                        val error = result.error
+                        Text(
+                            text = when {
+                                error != null -> stringResource(R.string.export_partial, result.saved, outputUris.size, error)
+                                savedToDownloads -> stringResource(R.string.export_downloads)
+                                else -> stringResource(R.string.export_saved_to_folder)
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (error == null) MaterialTheme.colorScheme.onSurfaceVariant
+                            else MaterialTheme.colorScheme.error
                         )
                     }
-                }
-
-                Text(
-                    text = stringResource(R.string.processing_complete),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-
-                Text(
-                    text = when {
-                        tool.id == "pdf_to_jpg" && hasOutputFiles -> {
-                            pluralStringResource(
-                                R.plurals.converted_pages_to_images,
-                                outputUris.size,
-                                outputUris.size
-                            )
-                        }
-                        hasOutputFiles -> {
-                            stringResource(R.string.document_processed)
-                        }
-                        else -> {
-                            "Results are ready below."
-                        }
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center
-                )
-
-                Spacer(modifier = Modifier.height(8.dp))
-
-                // Actions Layout
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    if (hasOutputFiles) {
-                        Button(
-                            onClick = { openOutputUris(context, tool, outputUris) },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp),
-                            shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = accentColor)
-                        ) {
-                            Icon(
-                                Icons.Filled.OpenInNew,
-                                contentDescription = stringResource(R.string.open_result),
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(stringResource(R.string.open_result))
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            FilledTonalButton(
-                                onClick = { shareOutputUris(context, tool, outputUris) },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(48.dp),
-                                shape = RoundedCornerShape(12.dp)
-                            ) {
-                                Icon(
-                                    Icons.Filled.Share,
-                                    contentDescription = stringResource(R.string.share),
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(stringResource(R.string.share))
-                            }
-
-                            FilledTonalButton(
-                                onClick = {
-                                    saveOutputUrisToDownloads(context, tool, outputUris)
-                                },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(48.dp),
-                                shape = RoundedCornerShape(12.dp)
-                            ) {
-                                Icon(
-                                    Icons.Filled.Download,
-                                    contentDescription = stringResource(R.string.export),
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(stringResource(R.string.export))
-                            }
-                        }
-                    }
-
-                    TextButton(
-                        onClick = onClear,
-                        modifier = Modifier.align(Alignment.CenterHorizontally)
+                    FilledTonalButton(
+                        onClick = { openOutputUris(context, tool, outputUris) },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                     ) {
-                        Text(stringResource(R.string.process_another_file), color = accentColor)
+                        Text(stringResource(if (outputUris.size == 1) R.string.open_result else R.string.open_first_result))
                     }
+                    FilledTonalButton(
+                        onClick = { shareOutputUris(context, tool, outputUris) },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    ) { Text(stringResource(R.string.share)) }
+                }
+                TextButton(onClick = onClear, modifier = Modifier.align(Alignment.CenterHorizontally)) {
+                    Text(stringResource(R.string.process_another_file))
                 }
             }
         }

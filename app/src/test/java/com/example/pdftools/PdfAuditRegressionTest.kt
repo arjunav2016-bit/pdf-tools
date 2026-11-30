@@ -27,6 +27,8 @@ import com.tom_roush.pdfbox.text.PDFTextStripper
 import java.io.File
 import kotlinx.coroutines.test.runTest
 import org.apache.poi.xwpf.usermodel.XWPFDocument
+import org.apache.poi.xslf.usermodel.XMLSlideShow
+import org.apache.poi.xssf.usermodel.XSSFWorkbook
 import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
@@ -71,6 +73,120 @@ class PdfAuditRegressionTest {
             contents.endText()
         }
         return page
+    }
+
+    @Test
+    fun mergeSplitExtractAndRemoveProduceTheRequestedPages() = runTest {
+        val source = pdf {
+            textPage(it, "First")
+            textPage(it, "Second")
+            textPage(it, "Third")
+        }
+        val extra = pdf { textPage(it, "Fourth") }
+        fun text(uri: Uri) = PDDocument.load(output(uri)).use {
+            PDFTextStripper().getText(it).trim().lines()
+        }
+
+        val merged = processor.mergePdfs(context, listOf(uri(source), uri(extra)))
+        assertEquals(listOf("First", "Second", "Third", "Fourth"), text(merged))
+        assertEquals(listOf(listOf("Fourth"), listOf("First", "Second")),
+            processor.splitPdf(context, merged, "4, 1-2").map(::text))
+        assertEquals(listOf("First", "Third"), text(processor.extractPages(context, merged, "1, 3")))
+        assertEquals(listOf("Second", "Fourth"), text(processor.removePages(context, merged, "1, 3")))
+
+        val invalid = runCatching { processor.splitPdf(context, merged, "1, 5") }.exceptionOrNull()
+        assertTrue(invalid is IllegalArgumentException)
+    }
+
+    @Test
+    fun imageConversionUsesLandscapeLetterAndChecksTheFinalSize() = runTest {
+        val image = file(".jpg")
+        Bitmap.createBitmap(240, 320, Bitmap.Config.ARGB_8888).let { bitmap ->
+            try {
+                image.outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, 90, it) }
+            } finally {
+                bitmap.recycle()
+            }
+        }
+        val result = output(processor.convertImagesToPdf(
+            context, listOf(uri(image)), pageSize = "letter", orientation = "landscape",
+            margin = 24f, maxSizeMb = 1
+        ))
+        assertTrue(result.length() in 1..(1024L * 1024L))
+        PDDocument.load(result).use { doc ->
+            val page = doc.getPage(0)
+            assertEquals(PDRectangle.LETTER.height, page.mediaBox.width, 0f)
+            assertEquals(PDRectangle.LETTER.width, page.mediaBox.height, 0f)
+            assertTrue(page.resources.xObjectNames.any())
+        }
+    }
+
+    @Test
+    fun spreadsheetScalingRetainsWideColumnsAndLongCellContents() = runTest {
+        val source = file(".xlsx")
+        XSSFWorkbook().use { book ->
+            book.createSheet("Other").createRow(0).createCell(0).setCellValue("OTHERSHEET")
+            val sheet = book.createSheet("Active")
+            val header = sheet.createRow(0)
+            header.createCell(0).setCellValue("A long cell whose last word is FULLCELL")
+            header.createCell(12).setCellValue("RIGHTEDGE")
+            repeat(45) { sheet.createRow(it + 1).createCell(0).setCellValue("Row ${it + 1}") }
+            book.setActiveSheet(1)
+            source.outputStream().use(book::write)
+        }
+        suspend fun converted(mode: String) = output(processor.convertExcelToPdf(
+            context, uri(source), convertMode = "active_sheet", scalingMode = mode,
+            showGridlines = false
+        ))
+
+        PDDocument.load(converted("fit_all")).use { doc ->
+            assertEquals(1, doc.numberOfPages)
+            val text = PDFTextStripper().getText(doc)
+            assertTrue(text.contains("FULLCELL"))
+            assertTrue(text.contains("RIGHTEDGE"))
+            assertTrue(text.contains("Row 45"))
+            assertFalse(text.contains("OTHERSHEET"))
+        }
+        PDDocument.load(converted("no_scaling")).use { doc ->
+            assertTrue(doc.numberOfPages > 1)
+            assertTrue(PDFTextStripper().getText(doc).contains("RIGHTEDGE"))
+        }
+    }
+
+    @Test
+    fun pdfToWordCreatesEditableTextAndHonorsPageBreaks() = runTest {
+        val source = pdf {
+            textPage(it, "First paragraph")
+            textPage(it, "Second paragraph")
+        }
+        for (preserve in listOf(false, true)) {
+            val result = output(processor.convertPdfToWord(context, uri(source), false, preserve))
+            result.inputStream().use { input ->
+                XWPFDocument(input).use { word ->
+                    assertEquals(listOf("First paragraph", "Second paragraph"),
+                        word.paragraphs.map { it.text }.filter { it.isNotBlank() })
+                    assertEquals(preserve, word.paragraphs.any { it.isPageBreak })
+                }
+            }
+        }
+        val blank = pdf { it.addPage(PDPage()) }
+        val failure = runCatching { processor.convertPdfToWord(context, uri(blank), false) }.exceptionOrNull()
+        assertTrue(failure?.message.orEmpty().contains("Try OCR"))
+    }
+
+    @Test
+    fun powerPointCustomRangeRequiresASelection() = runTest {
+        val deck = file(".pptx")
+        XMLSlideShow().use { slideshow ->
+            repeat(3) { slideshow.createSlide() }
+            deck.outputStream().use(slideshow::write)
+        }
+        val failure = runCatching {
+            processor.convertPptToPdf(context, uri(deck), slideRange = "custom")
+        }.exceptionOrNull()
+        assertTrue(failure?.message.orEmpty().contains("No slides selected"))
+        val selected = processor.convertPptToPdf(context, uri(deck), slideRange = "custom", customRange = "2")
+        PDDocument.load(output(selected)).use { assertEquals(1, it.numberOfPages) }
     }
 
     @Test

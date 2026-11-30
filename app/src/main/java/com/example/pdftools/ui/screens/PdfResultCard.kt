@@ -12,14 +12,17 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -40,6 +43,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -62,9 +66,10 @@ import kotlinx.coroutines.withContext
 internal fun PdfResultCard(
     output: Uri,
     onAnother: () -> Unit,
-    loadPreview: suspend (Uri, Int, Int) -> Bitmap,
+    loadPreview: (suspend (Uri, Int, Int) -> Bitmap)?,
     modifier: Modifier = Modifier,
-    originalBytes: Long? = null
+    originalBytes: Long? = null,
+    title: String = stringResource(R.string.pdf_result_ready)
 ) {
     val context = LocalContext.current
     var name by rememberSaveable(output) {
@@ -109,75 +114,80 @@ internal fun PdfResultCard(
         }
     }
 
-    Column(
-        modifier = modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Card(
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        val previewHeight = if (maxHeight < 360.dp) 104.dp else 190.dp
+        Column(
+            modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Column(
-                Modifier.fillMaxWidth().padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
             ) {
-                Text("PDF ready", style = MaterialTheme.typography.headlineSmall)
-                PdfResultThumbnail(output, loadPreview, Modifier.fillMaxWidth().height(190.dp))
-                val resultBytes = outputBytes
-                if (resultBytes != null) {
-                    val resultSize = Formatter.formatShortFileSize(context, resultBytes)
-                    if (originalBytes != null && originalBytes > 0L) {
-                        val inputSize = Formatter.formatShortFileSize(context, originalBytes)
-                        Text("$inputSize → $resultSize", style = MaterialTheme.typography.titleMedium)
-                        if (resultBytes >= originalBytes) {
-                            Text("No size reduction. The original PDF was kept.")
-                        } else {
-                            val saved = Formatter.formatShortFileSize(context, originalBytes - resultBytes)
-                            Text("Saved $saved")
-                        }
-                    } else {
-                        Text(resultSize, style = MaterialTheme.typography.bodyMedium)
+                Column(
+                    Modifier.fillMaxWidth().padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(title, style = MaterialTheme.typography.titleLarge)
+                    if (loadPreview != null) {
+                        PdfResultThumbnail(output, loadPreview, Modifier.fillMaxWidth().height(previewHeight))
                     }
+                    val resultBytes = outputBytes
+                    if (resultBytes != null) {
+                        val resultSize = Formatter.formatShortFileSize(context, resultBytes)
+                        if (originalBytes != null && originalBytes > 0L) {
+                            val inputSize = Formatter.formatShortFileSize(context, originalBytes)
+                            Text("$inputSize → $resultSize", style = MaterialTheme.typography.titleMedium)
+                            if (resultBytes >= originalBytes) {
+                                Text("No size reduction. The original PDF was kept.")
+                            } else {
+                                val saved = Formatter.formatShortFileSize(context, originalBytes - resultBytes)
+                                Text("Saved $saved")
+                            }
+                        } else {
+                            Text(resultSize, style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = { name = it },
+                        label = { Text("File name") },
+                        singleLine = true,
+                        enabled = !saving,
+                        isError = !validName,
+                        supportingText = if (validName) null else {
+                            { Text("Enter a name without slashes.") }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Button(
+                        onClick = { createDocument.launch(exportName) },
+                        enabled = validName && !saving,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    ) { Text(if (saving) "Saving…" else "Save PDF") }
+                    savedName?.let {
+                        Text("Saved as $it", modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                    }
+                    saveError?.let { PdfToolError(it) }
+                    FilledTonalButton(
+                        onClick = {
+                            actionError = launchPdfResult(context, output, exportName, share = false)
+                        },
+                        enabled = validName && !saving,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    ) { Text(stringResource(R.string.open_result)) }
+                    FilledTonalButton(
+                        onClick = {
+                            actionError = launchPdfResult(context, output, exportName, share = true)
+                        },
+                        enabled = validName && !saving,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    ) { Text(stringResource(R.string.share)) }
+                    actionError?.let { PdfToolError(it) }
                 }
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = { Text("File name") },
-                    singleLine = true,
-                    enabled = !saving,
-                    isError = !validName,
-                    supportingText = if (validName) null else {
-                        { Text("Enter a name without slashes.") }
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Button(
-                    onClick = { createDocument.launch(exportName) },
-                    enabled = validName && !saving,
-                    modifier = Modifier.fillMaxWidth()
-                ) { Text(if (saving) "Saving…" else "Save PDF") }
-                savedName?.let {
-                    Text("Saved as $it", modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-                }
-                saveError?.let { PdfToolError(it) }
-                FilledTonalButton(
-                    onClick = {
-                        actionError = launchPdfResult(context, output, exportName, share = false)
-                    },
-                    enabled = validName && !saving,
-                    modifier = Modifier.fillMaxWidth()
-                ) { Text(stringResource(R.string.open_result)) }
-                FilledTonalButton(
-                    onClick = {
-                        actionError = launchPdfResult(context, output, exportName, share = true)
-                    },
-                    enabled = validName && !saving,
-                    modifier = Modifier.fillMaxWidth()
-                ) { Text(stringResource(R.string.share)) }
-                actionError?.let { PdfToolError(it) }
             }
-        }
-        TextButton(onClick = onAnother, enabled = !saving, modifier = Modifier.align(Alignment.CenterHorizontally)) {
-            Text(stringResource(R.string.process_another_file))
+            TextButton(onClick = onAnother, enabled = !saving, modifier = Modifier.align(Alignment.CenterHorizontally)) {
+                Text(stringResource(R.string.process_another_file))
+            }
         }
     }
 }
@@ -240,7 +250,8 @@ internal fun PdfToolAction(
     progress: Float?,
     onRun: () -> Unit,
     onCancel: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    accentColor: Color = MaterialTheme.colorScheme.primary
 ) {
     Column(
         modifier.fillMaxWidth().padding(vertical = 12.dp),
@@ -250,11 +261,32 @@ internal fun PdfToolAction(
             if (progress == null) LinearProgressIndicator(Modifier.fillMaxWidth())
             else LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
             Text(processingLabel, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-            TextButton(onClick = onCancel) { Text(stringResource(R.string.cancel)) }
+            TextButton(onClick = onCancel, modifier = Modifier.align(Alignment.End)) {
+                Text(stringResource(R.string.cancel))
+            }
         } else {
-            Button(onClick = onRun, modifier = Modifier.fillMaxWidth()) { Text(action) }
+            PdfToolButton(action, accentColor, onRun)
         }
     }
+}
+
+@Composable
+internal fun PdfToolButton(
+    label: String,
+    accentColor: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true
+) {
+    Button(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = modifier.fillMaxWidth().heightIn(min = 48.dp),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = accentColor,
+            contentColor = MaterialTheme.colorScheme.onPrimary
+        )
+    ) { Text(label, style = MaterialTheme.typography.titleSmall) }
 }
 
 private suspend fun copyPdfResult(context: Context, source: Uri, target: Uri) {

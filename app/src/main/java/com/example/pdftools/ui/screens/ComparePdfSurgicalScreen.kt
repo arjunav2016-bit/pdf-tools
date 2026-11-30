@@ -129,10 +129,10 @@ fun ComparePdfSurgicalScreen(
                 modifier = Modifier
                     .weight(1f)
                     .padding(horizontal = 20.dp)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(20.dp)
+                    .verticalScroll(rememberScrollState())
+                    .padding(top = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Spacer(modifier = Modifier.height(8.dp))
                 HeroSection(tool = tool, accentColor = accentColor, containerColor = containerColor)
 
                 if (isComplete) {

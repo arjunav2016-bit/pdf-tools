@@ -1,265 +1,241 @@
 package com.example.pdftools.ui.screens
 
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.Spring
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Article
 import androidx.compose.material.icons.filled.CallSplit
 import androidx.compose.material.icons.filled.Compress
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.GridOn
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Verified
-import androidx.compose.material3.*
+import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import com.example.pdftools.R
 import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalFoundationApi::class)
+private const val ONBOARDING_PAGE_COUNT = 2
+
 @Composable
 fun OnboardingScreen(
     onFinished: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val pagerState = rememberPagerState(pageCount = { 3 })
-    val coroutineScope = rememberCoroutineScope()
+    val pagerState = rememberPagerState(pageCount = { ONBOARDING_PAGE_COUNT })
+    val scope = rememberCoroutineScope()
+    val firstPage = pagerState.currentPage == 0
+    var finishing by remember { mutableStateOf(false) }
 
-    // Vibrant but soft gradient brushes for each page
-    val gradients = listOf(
-        Brush.verticalGradient(
-            colors = listOf(
-                Color(0xFF0F2027),
-                Color(0xFF203A43),
-                Color(0xFF2C5364)
-            )
-        ),
-        Brush.verticalGradient(
-            colors = listOf(
-                Color(0xFF1F1C2C),
-                Color(0xFF928DAB)
-            )
-        ),
-        Brush.verticalGradient(
-            colors = listOf(
-                Color(0xFF2C3E50),
-                Color(0xFF000000)
-            )
-        )
-    )
-
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .background(gradients[pagerState.currentPage])
-    ) {
-        HorizontalPager(
-            state = pagerState,
-            modifier = Modifier.fillMaxSize()
-        ) { page ->
-            OnboardingPageContent(
-                page = page,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(24.dp)
-            )
-        }
-
-        // Top Skip Button
-        if (pagerState.currentPage < 2) {
-            TextButton(
-                onClick = onFinished,
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .statusBarsPadding()
-                    .padding(16.dp),
-                colors = ButtonDefaults.textButtonColors(contentColor = Color.White.copy(alpha = 0.8f))
-            ) {
-                Text(text = "Skip", fontSize = 16.sp, fontWeight = FontWeight.Medium)
-            }
-        }
-
-        // Bottom Bar (Indicators & Navigation)
-        Column(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .navigationBarsPadding()
-                .padding(24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(24.dp)
-        ) {
-            // Page indicators
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                repeat(3) { index ->
-                    val isSelected = pagerState.currentPage == index
-                    val width = animateDpAsState(
-                        targetValue = if (isSelected) 24.dp else 8.dp,
-                        animationSpec = tween(durationMillis = 300),
-                        label = "IndicatorWidth"
-                    )
-                    val alpha = animateFloatAsState(
-                        targetValue = if (isSelected) 1.0f else 0.4f,
-                        animationSpec = tween(durationMillis = 300),
-                        label = "IndicatorAlpha"
-                    )
-
-                    Box(
-                        modifier = Modifier
-                            .size(height = 8.dp, width = width.value)
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = alpha.value))
-                    )
-                }
-            }
-
-            // Navigation Button (Next or Get Started)
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(56.dp)
-            ) {
-                if (pagerState.currentPage == 2) {
-                    Button(
-                        onClick = onFinished,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(56.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary
-                        ),
-                        shape = RoundedCornerShape(16.dp)
-                    ) {
-                        Text(
-                            text = "Get Started",
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                } else {
-                    Button(
-                        onClick = {
-                            coroutineScope.launch {
-                                pagerState.animateScrollToPage(pagerState.currentPage + 1)
-                            }
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(56.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = Color.White.copy(alpha = 0.2f),
-                            contentColor = Color.White
-                        ),
-                        shape = RoundedCornerShape(16.dp)
-                    ) {
-                        Text(
-                            text = "Next",
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-fun OnboardingPageContent(
-    page: Int,
-    modifier: Modifier = Modifier
-) {
-    val title = when (page) {
-        0 -> "All Your PDF Tools in One Place"
-        1 -> "Process Locally, Stay Private"
-        else -> "Customize Your Workflow"
+    fun finish() {
+        if (finishing) return
+        finishing = true
+        onFinished()
     }
 
-    val description = when (page) {
-        0 -> "Merge, split, organize, crop, and convert PDFs directly on your device. Everything you need, unified in one single application."
-        1 -> "No uploads. No cloud servers. All document processing happens offline on your device, ensuring maximum security and privacy for your files."
-        else -> "Select your preferred image compression quality, DPI settings, system theme, and file saving destinations to tailor the experience to your needs."
+    fun goBack() {
+        scope.launch { pagerState.animateScrollToPage(0) }
     }
+
+    BackHandler(enabled = !firstPage) { goBack() }
 
     Column(
-        modifier = modifier.fillMaxSize(),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
+        modifier = modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface),
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth(0.9f)
-                .aspectRatio(1.2f),
-            contentAlignment = Alignment.Center
+        Row(
+            modifier = Modifier.widthIn(max = 920.dp).fillMaxWidth().heightIn(min = 48.dp)
+                .padding(horizontal = 20.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            when (page) {
-                0 -> ToolsFanIllustration(modifier = Modifier.fillMaxSize())
-                1 -> PrivacyShieldIllustration(modifier = Modifier.fillMaxSize())
-                else -> CustomizeDashboardIllustration(modifier = Modifier.fillMaxSize())
+            if (firstPage) {
+                Text(
+                    text = stringResource(R.string.app_name),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f)
+                )
+                TextButton(onClick = ::finish, enabled = !finishing) {
+                    Text(stringResource(R.string.onboarding_skip))
+                }
+            } else {
+                TextButton(onClick = ::goBack, enabled = !pagerState.isScrollInProgress && !finishing) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(stringResource(R.string.onboarding_back))
+                }
             }
         }
 
-        Spacer(modifier = Modifier.height(32.dp))
+        HorizontalPager(
+            state = pagerState,
+            modifier = Modifier.weight(1f).fillMaxWidth()
+        ) { page ->
+            OnboardingPageContent(page, Modifier.fillMaxSize())
+        }
 
-        Text(
-            text = title,
-            fontSize = 24.sp,
-            fontWeight = FontWeight.Bold,
-            color = Color.White,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.padding(horizontal = 8.dp)
-        )
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        Text(
-            text = description,
-            fontSize = 15.sp,
-            color = Color.White.copy(alpha = 0.7f),
-            textAlign = TextAlign.Center,
-            modifier = Modifier.padding(horizontal = 16.dp),
-            lineHeight = 22.sp
-        )
-
-        Spacer(modifier = Modifier.height(64.dp)) // Extra space to prevent overlapping bottom content
+        Column(
+            modifier = Modifier.widthIn(max = 420.dp).fillMaxWidth()
+                .padding(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            val progress = stringResource(
+                R.string.onboarding_progress, pagerState.currentPage + 1, ONBOARDING_PAGE_COUNT
+            )
+            Row(
+                modifier = Modifier.semantics { contentDescription = progress },
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                repeat(ONBOARDING_PAGE_COUNT) { page ->
+                    val selected = pagerState.currentPage == page
+                    val width by animateDpAsState(if (selected) 20.dp else 8.dp, label = "Onboarding indicator")
+                    Box(
+                        Modifier.size(width, 8.dp).background(
+                            if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                            CircleShape
+                        )
+                    )
+                }
+            }
+            Button(
+                onClick = {
+                    if (firstPage) scope.launch { pagerState.animateScrollToPage(1) }
+                    else finish()
+                },
+                enabled = !pagerState.isScrollInProgress && !finishing,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+                shape = MaterialTheme.shapes.large
+            ) {
+                Text(
+                    stringResource(if (firstPage) R.string.onboarding_next else R.string.onboarding_get_started),
+                    style = MaterialTheme.typography.titleSmall
+                )
+            }
+        }
     }
 }
 
 @Composable
-fun ToolsFanIllustration(modifier: Modifier = Modifier) {
+private fun OnboardingPageContent(page: Int, modifier: Modifier) {
+    BoxWithConstraints(modifier, contentAlignment = Alignment.TopCenter) {
+        val sideBySide = maxWidth >= 600.dp && maxHeight < 420.dp
+        val content = Modifier.widthIn(max = if (sideBySide) 800.dp else 480.dp)
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .heightIn(min = maxHeight)
+            .padding(horizontal = 24.dp, vertical = 12.dp)
+
+        if (sideBySide) {
+            Row(
+                modifier = content,
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(28.dp)
+            ) {
+                OnboardingIllustration(page, 192.dp)
+                OnboardingCopy(page, TextAlign.Start, Modifier.weight(1f))
+            }
+        } else {
+            val artSize = if (maxHeight >= 450.dp) 242.dp else 148.dp
+            Column(
+                modifier = content,
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(24.dp, Alignment.CenterVertically)
+            ) {
+                OnboardingIllustration(page, artSize)
+                OnboardingCopy(page, TextAlign.Center)
+            }
+        }
+    }
+}
+
+@Composable
+private fun OnboardingCopy(page: Int, alignment: TextAlign, modifier: Modifier = Modifier) {
+    val intro = page == 0
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(
+            text = stringResource(if (intro) R.string.onboarding_tools_title else R.string.onboarding_privacy_title),
+            modifier = Modifier.fillMaxWidth().semantics { heading() },
+            style = MaterialTheme.typography.headlineMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+            fontWeight = FontWeight.Bold,
+            textAlign = alignment
+        )
+        Text(
+            text = stringResource(if (intro) R.string.onboarding_tools_description else R.string.onboarding_privacy_description),
+            modifier = Modifier.fillMaxWidth(),
+            style = MaterialTheme.typography.bodyLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = alignment
+        )
+    }
+}
+
+@Composable
+private fun OnboardingIllustration(page: Int, size: Dp) {
+    Box(
+        modifier = Modifier.size(size).background(
+            MaterialTheme.colorScheme.surfaceContainer,
+            MaterialTheme.shapes.extraLarge
+        ),
+        contentAlignment = Alignment.Center
+    ) {
+        val artwork = Modifier.wrapContentSize(unbounded = true).size(216.dp)
+            .scale(minOf(1f, size / 242.dp))
+        if (page == 0) ToolsFanIllustration(artwork)
+        else PrivacyShieldIllustration(artwork)
+    }
+}
+
+@Composable
+private fun ToolsFanIllustration(modifier: Modifier = Modifier) {
     Box(
         modifier = modifier,
         contentAlignment = Alignment.Center
@@ -290,7 +266,7 @@ fun ToolsFanIllustration(modifier: Modifier = Modifier) {
             Triple(Icons.Filled.Lock, Color(0xFF1ABC9C), 288f)         // Top Right
         )
 
-        items.forEachIndexed { index, item ->
+        items.forEach { item ->
             val angleRad = Math.toRadians(item.third.toDouble())
             // Radius of the circle of icons
             val radius = 80.0
@@ -319,7 +295,7 @@ fun ToolsFanIllustration(modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun PrivacyShieldIllustration(modifier: Modifier = Modifier) {
+private fun PrivacyShieldIllustration(modifier: Modifier = Modifier) {
     Box(
         modifier = modifier,
         contentAlignment = Alignment.Center
@@ -405,211 +381,3 @@ fun PrivacyShieldIllustration(modifier: Modifier = Modifier) {
         }
     }
 }
-
-@Composable
-fun CustomizeDashboardIllustration(modifier: Modifier = Modifier) {
-    Box(
-        modifier = modifier,
-        contentAlignment = Alignment.Center
-    ) {
-        // Card 1: Back Card (Compression Quality)
-        Card(
-            modifier = Modifier
-                .offset(x = (-30).dp, y = (-15).dp)
-                .graphicsLayer {
-                    rotationZ = -8f
-                }
-                .width(130.dp)
-                .height(85.dp),
-            colors = CardDefaults.cardColors(
-                containerColor = Color(0xFF34495E)
-            ),
-            shape = RoundedCornerShape(16.dp),
-            elevation = CardDefaults.cardElevation(defaultElevation = 4.dp)
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(10.dp),
-                verticalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = "Quality",
-                    color = Color.White.copy(alpha = 0.7f),
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Medium
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "85%",
-                        color = Color.White,
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Icon(
-                        imageVector = Icons.Filled.Compress,
-                        contentDescription = null,
-                        tint = Color(0xFFFFBB33),
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-                // Custom mini progress bar
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(6.dp)
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.2f))
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth(0.85f)
-                            .fillMaxHeight()
-                            .background(Color(0xFFFFBB33))
-                    )
-                }
-            }
-        }
-
-        // Card 2: Mid Card (DPI Settings)
-        Card(
-            modifier = Modifier
-                .offset(x = 35.dp, y = (-10).dp)
-                .graphicsLayer {
-                    rotationZ = 6f
-                }
-                .width(120.dp)
-                .height(75.dp),
-            colors = CardDefaults.cardColors(
-                containerColor = Color(0xFF1E3A5F)
-            ),
-            shape = RoundedCornerShape(16.dp),
-            elevation = CardDefaults.cardElevation(defaultElevation = 6.dp)
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(10.dp),
-                verticalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = "Resolution",
-                    color = Color.White.copy(alpha = 0.7f),
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Medium
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "300 DPI",
-                        color = Color.White,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Icon(
-                        imageVector = Icons.Filled.GridOn,
-                        contentDescription = null,
-                        tint = Color(0xFF4CD97B),
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
-                // Status badge
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(Color(0xFF4CD97B).copy(alpha = 0.2f))
-                        .padding(horizontal = 4.dp, vertical = 1.dp)
-                ) {
-                    Text(
-                        text = "HD Print Quality",
-                        color = Color(0xFF4CD97B),
-                        fontSize = 8.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-            }
-        }
-
-        // Card 3: Front Card (Theme Settings / Settings Gear)
-        Card(
-            modifier = Modifier
-                .offset(x = 0.dp, y = 25.dp)
-                .width(140.dp)
-                .height(90.dp),
-            colors = CardDefaults.cardColors(
-                containerColor = Color(0xFF2C3E50)
-            ),
-            shape = RoundedCornerShape(20.dp),
-            elevation = CardDefaults.cardElevation(defaultElevation = 10.dp)
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(10.dp),
-                verticalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Settings",
-                        color = Color.White,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Icon(
-                        imageVector = Icons.Filled.Settings,
-                        contentDescription = null,
-                        tint = Color.White.copy(alpha = 0.6f),
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Dark Mode",
-                        color = Color.White.copy(alpha = 0.8f),
-                        fontSize = 11.sp
-                    )
-                    // Custom switch indicator
-                    Box(
-                        modifier = Modifier
-                            .width(34.dp)
-                            .height(18.dp)
-                            .clip(CircleShape)
-                            .background(Color(0xFFBB6BD9))
-                            .padding(2.dp),
-                        contentAlignment = Alignment.CenterEnd
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(14.dp)
-                                .clip(CircleShape)
-                                .background(Color.White)
-                        )
-                    }
-                }
-
-                Text(
-                    text = "Personalize colors",
-                    color = Color.White.copy(alpha = 0.5f),
-                    fontSize = 8.sp
-                )
-            }
-        }
-    }
-}
-
