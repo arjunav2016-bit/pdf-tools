@@ -8,7 +8,9 @@ import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
+import android.provider.OpenableColumns
 import android.util.LruCache
+import com.tom_roush.pdfbox.io.MemoryUsageSetting
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.rendering.ImageType
 import com.tom_roush.pdfbox.rendering.PDFRenderer
@@ -22,7 +24,6 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.security.MessageDigest
-import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.roundToInt
 
 @Singleton
@@ -33,16 +34,16 @@ class PdfPreviewRepository @Inject constructor() {
         }
     }
 
-    private val pageCountCache = ConcurrentHashMap<String, Int>()
-    private val pageSizeCache = ConcurrentHashMap<String, Pair<Float, Float>>()
+    private val pageCountCache = LruCache<String, Int>(128)
+    private val pageSizeCache = LruCache<String, Pair<Float, Float>>(512)
 
     private fun getFileSize(context: Context, uri: Uri): Long {
         var size = 0L
         try {
             if (uri.scheme == "content") {
-                context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+                context.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { cursor ->
                     if (cursor.moveToFirst()) {
-                        val index = cursor.getColumnIndex(android.provider.OpenableColumns.SIZE)
+                        val index = cursor.getColumnIndex(OpenableColumns.SIZE)
                         if (index >= 0) {
                             size = cursor.getLong(index)
                         }
@@ -50,13 +51,7 @@ class PdfPreviewRepository @Inject constructor() {
                 }
             }
             if (size == 0L) {
-                val path = uri.path
-                if (path != null) {
-                    val file = File(path)
-                    if (file.exists()) {
-                        size = file.length()
-                    }
-                }
+                size = uri.path?.let { File(it).length() } ?: 0L
             }
         } catch (e: Exception) {
             // Ignore query failures, default to 0
@@ -65,18 +60,23 @@ class PdfPreviewRepository @Inject constructor() {
     }
 
     private fun getCacheKey(context: Context, uri: Uri): String {
+        if (uri.scheme == "file") {
+            val file = uri.path?.let(::File)
+            return "$uri#${file?.length() ?: 0L}#${file?.lastModified()}"
+        }
         val size = getFileSize(context, uri)
-        val modified = if (uri.scheme == "file") uri.path?.let { File(it).lastModified() } else null
-        return "$uri#$size#$modified"
+        return "$uri#$size#null"
     }
 
     private fun getCacheFileName(cacheKey: String): String {
-        return try {
-            val md = MessageDigest.getInstance("MD5")
-            val digest = md.digest(cacheKey.toByteArray(Charsets.UTF_8))
-            digest.joinToString("") { "%02x".format(it) } + ".jpg"
-        } catch (e: Exception) {
-            cacheKey.replace(Regex("[^a-zA-Z0-9_]"), "_") + ".jpg"
+        val digest = MessageDigest.getInstance("MD5").digest(cacheKey.toByteArray(Charsets.UTF_8))
+        return buildString(digest.size * 2 + 4) {
+            for (byte in digest) {
+                val value = byte.toInt() and 0xff
+                append(HEX_DIGITS[value shr 4])
+                append(HEX_DIGITS[value and 0xf])
+            }
+            append(".jpg")
         }
     }
 
@@ -84,11 +84,13 @@ class PdfPreviewRepository @Inject constructor() {
         val cacheKey = getCacheKey(context, uri)
         pageCountCache[cacheKey]?.let { return@withContext it }
 
-        val count = context.contentResolver.openInputStream(uri)?.use { input ->
-            PDDocument.load(input).use { doc -> doc.numberOfPages }
-        } ?: throw IllegalArgumentException("Unable to open PDF preview.")
+        val count = withPlatformRenderer(context, uri) { it.pageCount.takeIf { count -> count > 0 } }
+            ?: context.contentResolver.openInputStream(uri)?.use { input ->
+                val memory = MemoryUsageSetting.setupMixed(8L * 1024 * 1024).setTempDir(context.cacheDir)
+                PDDocument.load(input, memory).use { doc -> doc.numberOfPages }
+            } ?: throw IllegalArgumentException("Unable to open PDF preview.")
 
-        pageCountCache[cacheKey] = count
+        pageCountCache.put(cacheKey, count)
         count
     }
 
@@ -144,7 +146,29 @@ class PdfPreviewRepository @Inject constructor() {
 
     private fun renderPlatformPreview(
         context: Context, uri: Uri, pageIndex: Int, targetWidth: Int
-    ): Bitmap? {
+    ): Bitmap? = withPlatformRenderer(context, uri) { renderer ->
+        renderer.openPage(pageIndex).use { page ->
+            val scale = previewScale(page.width.toFloat(), page.height.toFloat(), targetWidth)
+            val width = (scale * page.width).roundToInt().coerceIn(1, MAX_PREVIEW_EDGE)
+            val height = (scale * page.height).roundToInt().coerceIn(1, MAX_PREVIEW_EDGE)
+            val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            try {
+                bitmap.eraseColor(Color.WHITE)
+                val transform = Matrix().apply {
+                    setScale(width.toFloat() / page.width, height.toFloat() / page.height)
+                }
+                page.render(bitmap, null, transform, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                bitmap
+            } catch (failure: Throwable) {
+                bitmap.recycle()
+                throw failure
+            }
+        }
+    }
+
+    private inline fun <T> withPlatformRenderer(
+        context: Context, uri: Uri, action: (PdfRenderer) -> T
+    ): T? {
         return try {
             val descriptor = context.contentResolver.openFileDescriptor(uri, "r") ?: return null
             val renderer = try {
@@ -154,23 +178,7 @@ class PdfPreviewRepository @Inject constructor() {
                 throw failure
             }
             renderer.use {
-                it.openPage(pageIndex).use { page ->
-                    val scale = previewScale(page.width.toFloat(), page.height.toFloat(), targetWidth)
-                    val width = (scale * page.width).roundToInt().coerceIn(1, MAX_PREVIEW_EDGE)
-                    val height = (scale * page.height).roundToInt().coerceIn(1, MAX_PREVIEW_EDGE)
-                    val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-                    try {
-                        bitmap.eraseColor(Color.WHITE)
-                        val transform = Matrix().apply {
-                            setScale(width.toFloat() / page.width, height.toFloat() / page.height)
-                        }
-                        page.render(bitmap, null, transform, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                        bitmap
-                    } catch (failure: Throwable) {
-                        bitmap.recycle()
-                        throw failure
-                    }
-                }
+                action(it)
             }
         } catch (_: IOException) {
             null
@@ -213,7 +221,8 @@ class PdfPreviewRepository @Inject constructor() {
         val size = context.contentResolver.openInputStream(uri)?.use { input ->
             PDDocument.load(input).use { doc ->
                 if (pageIndex in 0 until doc.numberOfPages) {
-                    val box = doc.getPage(pageIndex).cropBox ?: doc.getPage(pageIndex).mediaBox
+                    val page = doc.getPage(pageIndex)
+                    val box = page.cropBox ?: page.mediaBox
                     box.width to box.height
                 } else {
                     0f to 0f
@@ -222,20 +231,19 @@ class PdfPreviewRepository @Inject constructor() {
         } ?: (0f to 0f)
 
         if (size.first > 0 && size.second > 0) {
-            pageSizeCache[cacheKey] = size
+            pageSizeCache.put(cacheKey, size)
         }
         size
     }
 
     fun evictAll() {
-        synchronized(bitmapCache) {
-            bitmapCache.evictAll()
-        }
-        pageCountCache.clear()
-        pageSizeCache.clear()
+        bitmapCache.evictAll()
+        pageCountCache.evictAll()
+        pageSizeCache.evictAll()
     }
 
     private companion object {
         const val MAX_PREVIEW_EDGE = 2048
+        const val HEX_DIGITS = "0123456789abcdef"
     }
 }

@@ -271,11 +271,7 @@ fun UnlockPdfSurgicalScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(56.dp),
-                        shape = RoundedCornerShape(28.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = accentColor,
-                            contentColor = Color.White
-                        )
+                        shape = RoundedCornerShape(28.dp)
                     ) {
                         Row(
                             horizontalArrangement = Arrangement.Center,

@@ -64,7 +64,7 @@ class ToolViewModel @Inject constructor(
     val progress: StateFlow<Float?> = _progress.asStateFlow()
 
     private var processingJob: Job? = null
-    private var pageCountRequestToken: Long = 0L
+    private var pageCountJob: Job? = null
 
     // Per-tool config state
     val pageRangeConfig = MutableStateFlow(PageRangeConfig())
@@ -255,13 +255,14 @@ class ToolViewModel @Inject constructor(
     }
 
     fun loadPageCount(context: Context, uri: Uri) {
-        val requestToken = ++pageCountRequestToken
+        pageCountJob?.cancel()
         _pageCount.value = null
-        viewModelScope.launch {
+        pageCountJob = viewModelScope.launch {
             val pageCount = runCatching {
                 pdfPreviewRepository.getPageCount(context, uri)
             }.getOrNull()
-            if (pageCountRequestToken == requestToken && selectedFiles.value.firstOrNull() == uri) {
+            ensureActive()
+            if (selectedFiles.value.firstOrNull() == uri) {
                 _pageCount.value = pageCount
             }
         }
@@ -786,7 +787,8 @@ class ToolViewModel @Inject constructor(
 
     private fun invalidatePageCountIfPrimaryChanged(previousFiles: List<Uri>, currentFiles: List<Uri>) {
         if (previousFiles.firstOrNull() != currentFiles.firstOrNull()) {
-            pageCountRequestToken++
+            pageCountJob?.cancel()
+            pageCountJob = null
             _pageCount.value = null
         }
     }

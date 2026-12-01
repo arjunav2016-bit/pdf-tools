@@ -8,9 +8,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Home
@@ -19,31 +17,25 @@ import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
-import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.derivedStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.Stable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.hilt.navigation.compose.hiltViewModel
-import com.example.pdftools.R
 import com.example.pdftools.data.PdfTool
 import com.example.pdftools.data.ToolRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -82,17 +74,15 @@ fun MainScreen(
     modifier: Modifier = Modifier
 ) {
     val currentTab by viewModel.currentTab.collectAsState()
-    val screenWidthDp = LocalConfiguration.current.screenWidthDp
-    val isWideScreen by remember(screenWidthDp) {
-        derivedStateOf { screenWidthDp >= 600 }
-    }
+    val isWideScreen = LocalConfiguration.current.screenWidthDp >= 600
+    val compactLabels = LocalDensity.current.fontScale >= 1.5f
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
         bottomBar = {
             if (!isWideScreen) {
                 NavigationBar(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     AppTab.entries.forEach { tab ->
@@ -102,8 +92,11 @@ fun MainScreen(
                             onClick = { viewModel.selectTab(tab) },
                             label = {
                                 Text(
-                                    text = tab.title,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                                    tab.title,
+                                    style = if (compactLabels) MaterialTheme.typography.labelSmall
+                                    else MaterialTheme.typography.labelMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             },
                             icon = {
@@ -114,39 +107,11 @@ fun MainScreen(
                                         AppTab.TOOLS -> if (isSelected) Icons.Filled.GridView else Icons.Outlined.GridView
                                         AppTab.SETTINGS -> if (isSelected) Icons.Filled.Settings else Icons.Outlined.Settings
                                     },
-                                    contentDescription = tab.title
+                                    contentDescription = null
                                 )
-                            },
-                            colors = NavigationBarItemDefaults.colors(
-                                selectedIconColor = MaterialTheme.colorScheme.primary,
-                                selectedTextColor = MaterialTheme.colorScheme.onSurface,
-                                indicatorColor = MaterialTheme.colorScheme.primaryContainer,
-                                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                            }
                         )
                     }
-                }
-            }
-        },
-        floatingActionButton = {
-            if (!isWideScreen && currentTab == AppTab.HOME) {
-                FloatingActionButton(
-                    onClick = {
-                        val scanTool = viewModel.getScanTool()
-                        if (scanTool != null) {
-                            onToolClick(scanTool)
-                        }
-                    },
-                    shape = CircleShape,
-                    containerColor = MaterialTheme.colorScheme.primaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Add,
-                        contentDescription = "Add Document",
-                        modifier = Modifier.size(24.dp)
-                    )
                 }
             }
         }
@@ -158,6 +123,7 @@ fun MainScreen(
         ) {
             if (isWideScreen) {
                 NavigationRail(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
                     header = {
                         Spacer(modifier = Modifier.height(16.dp))
                     }
@@ -176,16 +142,9 @@ fun MainScreen(
                                         AppTab.TOOLS -> if (isSelected) Icons.Filled.GridView else Icons.Outlined.GridView
                                         AppTab.SETTINGS -> if (isSelected) Icons.Filled.Settings else Icons.Outlined.Settings
                                     },
-                                    contentDescription = tab.title
+                                    contentDescription = null
                                 )
-                            },
-                            colors = NavigationRailItemDefaults.colors(
-                                selectedIconColor = MaterialTheme.colorScheme.primary,
-                                selectedTextColor = MaterialTheme.colorScheme.onSurface,
-                                indicatorColor = MaterialTheme.colorScheme.primaryContainer,
-                                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                            }
                         )
                     }
                 }
@@ -215,10 +174,10 @@ fun MainScreen(
 
                 when (tab) {
                     AppTab.HOME -> HomeScreen(
+                        scanTool = viewModel.getScanTool(),
                         onToolClick = onToolClick,
                         onViewAllClick = { viewModel.selectTab(AppTab.FILES) },
                         onBrowseTools = { viewModel.selectTab(AppTab.TOOLS) },
-                        onSettingsClick = { viewModel.selectTab(AppTab.SETTINGS) },
                         modifier = tabModifier
                     )
                     AppTab.FILES -> RecentScreen(

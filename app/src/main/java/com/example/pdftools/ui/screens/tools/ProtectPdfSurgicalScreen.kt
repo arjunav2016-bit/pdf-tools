@@ -436,12 +436,8 @@ fun ProtectPdfSurgicalScreen(
                         enabled = isButtonEnabled,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(56.dp),
-                        shape = RoundedCornerShape(28.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = accentColor,
-                            contentColor = Color.White
-                        )
+                            .heightIn(min = 48.dp),
+                        shape = RoundedCornerShape(28.dp)
                     ) {
                         Row(
                             horizontalArrangement = Arrangement.Center,

@@ -206,8 +206,7 @@ fun ScanFlowScreen(
                         } else {
                             cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
                         }
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = accentColor)
+                    }
                 ) {
                     Text(
                         if (isPermanentlyDenied) "Go to Settings"
@@ -256,8 +255,7 @@ fun ScanFlowScreen(
                         showExitConfirmationDialog = false
                         viewModel.cancelProcessing()
                         onBack()
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = accentColor)
+                    }
                 ) {
                     Text("Exit")
                 }
@@ -616,7 +614,6 @@ private fun ErrorContent(
             }
             Button(
                 onClick = onRetry,
-                colors = ButtonDefaults.buttonColors(containerColor = accentColor),
                 shape = RoundedCornerShape(14.dp)
             ) {
                 Text("Try Again", fontWeight = FontWeight.Bold)

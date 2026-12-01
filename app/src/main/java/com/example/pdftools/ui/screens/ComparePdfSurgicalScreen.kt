@@ -1155,9 +1155,8 @@ private fun CompareFooter(
                     onClick = onReset,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(56.dp),
-                    shape = RoundedCornerShape(18.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = accentColor)
+                        .heightIn(min = 48.dp),
+                    shape = RoundedCornerShape(18.dp)
                 ) {
                     Text(
                         text = "Compare another pair",
@@ -1176,9 +1175,8 @@ private fun CompareFooter(
                     enabled = isReady,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(56.dp),
+                        .heightIn(min = 48.dp),
                     shape = RoundedCornerShape(18.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = accentColor),
                     contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp)
                 ) {
                     Text(

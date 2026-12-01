@@ -458,8 +458,7 @@ fun FormsDashboard(
                         modifier = Modifier
                             .weight(1f)
                             .height(50.dp),
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = accentColor)
+                        shape = RoundedCornerShape(12.dp)
                     ) {
                         Icon(Icons.Filled.Build, contentDescription = null)
                         Spacer(modifier = Modifier.width(8.dp))
@@ -698,7 +697,6 @@ fun FormBuilderView(
             Button(
                 onClick = onStartFilling,
                 enabled = builderFields.isNotEmpty(),
-                colors = ButtonDefaults.buttonColors(containerColor = accentColor),
                 shape = RoundedCornerShape(12.dp)
             ) {
                 Text("Start Filling")
@@ -1076,8 +1074,7 @@ fun FieldPropertiesForm(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(50.dp),
-            shape = RoundedCornerShape(12.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = accentColor)
+            shape = RoundedCornerShape(12.dp)
         ) {
             Text("Apply Properties", fontWeight = FontWeight.Bold)
         }
@@ -1350,8 +1347,7 @@ fun FormFillingView(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(52.dp),
-                        shape = RoundedCornerShape(26.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = accentColor)
+                        shape = RoundedCornerShape(26.dp)
                     ) {
                         Text(
                             text = if (isLastField) "Submit Form" else "Next Field",

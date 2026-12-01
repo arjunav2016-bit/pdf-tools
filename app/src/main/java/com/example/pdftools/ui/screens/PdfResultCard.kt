@@ -19,10 +19,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -212,7 +210,7 @@ internal fun PdfResultThumbnail(
         }
     }
     Box(
-        modifier.clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh),
+        modifier.clip(MaterialTheme.shapes.small).background(MaterialTheme.colorScheme.surfaceContainerHigh),
         contentAlignment = Alignment.Center
     ) {
         val preview = bitmap
@@ -250,8 +248,7 @@ internal fun PdfToolAction(
     progress: Float?,
     onRun: () -> Unit,
     onCancel: () -> Unit,
-    modifier: Modifier = Modifier,
-    accentColor: Color = MaterialTheme.colorScheme.primary
+    modifier: Modifier = Modifier
 ) {
     Column(
         modifier.fillMaxWidth().padding(vertical = 12.dp),
@@ -265,7 +262,7 @@ internal fun PdfToolAction(
                 Text(stringResource(R.string.cancel))
             }
         } else {
-            PdfToolButton(action, accentColor, onRun)
+            PdfToolButton(action, onRun)
         }
     }
 }
@@ -273,7 +270,6 @@ internal fun PdfToolAction(
 @Composable
 internal fun PdfToolButton(
     label: String,
-    accentColor: Color,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true
@@ -281,12 +277,8 @@ internal fun PdfToolButton(
     Button(
         onClick = onClick,
         enabled = enabled,
-        modifier = modifier.fillMaxWidth().heightIn(min = 48.dp),
-        colors = ButtonDefaults.buttonColors(
-            containerColor = accentColor,
-            contentColor = MaterialTheme.colorScheme.onPrimary
-        )
-    ) { Text(label, style = MaterialTheme.typography.titleSmall) }
+        modifier = modifier.fillMaxWidth().heightIn(min = 48.dp)
+    ) { Text(label) }
 }
 
 private suspend fun copyPdfResult(context: Context, source: Uri, target: Uri) {

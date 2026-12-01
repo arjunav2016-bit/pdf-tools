@@ -497,10 +497,9 @@ fun ScanReviewContent(
             onClick = { viewModel.generatePdf(context) },
             modifier = Modifier
                 .fillMaxWidth()
-                .height(56.dp),
+                .heightIn(min = 48.dp),
             enabled = scannedPages.isNotEmpty(),
             shape = RoundedCornerShape(16.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = accentColor),
             elevation = ButtonDefaults.buttonElevation(defaultElevation = 4.dp)
         ) {
             Icon(

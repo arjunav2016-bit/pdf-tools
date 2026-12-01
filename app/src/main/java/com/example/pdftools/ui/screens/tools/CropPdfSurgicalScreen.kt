@@ -765,7 +765,6 @@ fun CropPdfSurgicalScreen(
         if (!isComplete) {
             PdfToolButton(
                 label = "Confirm Selection",
-                accentColor = accentColor,
                 onClick = { viewModel.process(tool.id, context) },
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
                 enabled = (pageSize.first > 0 && config.widthMm > 0 && config.heightMm > 0) && !isProcessing

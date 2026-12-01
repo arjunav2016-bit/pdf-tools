@@ -1,5 +1,6 @@
 package com.example.pdftools.ui.screens
 
+import android.content.ClipData
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
@@ -9,13 +10,16 @@ import android.os.Environment
 import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.provider.OpenableColumns
+import android.webkit.MimeTypeMap
 import android.widget.Toast
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.FileProvider
+import com.example.pdftools.R
 import com.example.pdftools.data.PdfTool
+import com.example.pdftools.data.RecentFile
 import java.io.File
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
@@ -27,20 +31,77 @@ import kotlinx.coroutines.withContext
  * Helper functions for ToolScreen file output handling.
  */
 
+internal data class RecentFileDetails(val available: Boolean, val size: String? = null)
+
 @Composable
-internal fun rememberRecentFileAvailable(path: String): State<Boolean?> {
+internal fun rememberRecentFileDetails(path: String): State<RecentFileDetails?> {
     val context = LocalContext.current
-    return produceState<Boolean?>(null, path) {
+    return produceState<RecentFileDetails?>(null, path, context) {
         value = null
         value = withContext(Dispatchers.IO) {
             val uri = Uri.parse(path)
             if (uri.scheme == "content") {
-                runCatching { context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { true } }
-                    .getOrNull() == true
+                val length = runCatching {
+                    context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length }
+                }.getOrNull()
+                if (length != null) {
+                    val size = if (length >= 0) formatFileSizeLabel(length) else getFileSizeFromUri(context, uri)
+                    RecentFileDetails(available = true, size = size)
+                } else {
+                    RecentFileDetails(available = false)
+                }
             } else {
-                uri.path?.let { File(it).isFile } == true
+                val file = uri.path?.let(::File)
+                if (file != null && file.isFile) {
+                    RecentFileDetails(available = true, size = formatFileSizeLabel(file.length()))
+                } else {
+                    RecentFileDetails(available = false)
+                }
             }
         }
+    }
+}
+
+internal fun openRecentFile(context: Context, recent: RecentFile) {
+    launchRecentFileAction(context, recent, share = false)
+}
+
+internal fun shareRecentFile(context: Context, recent: RecentFile) {
+    launchRecentFileAction(context, recent, share = true)
+}
+
+private fun launchRecentFileAction(context: Context, recent: RecentFile, share: Boolean) {
+    try {
+        val uri = Uri.parse(recent.filePath)
+        val contentUri = if (uri.scheme == "content") {
+            uri
+        } else {
+            val file = uri.path?.let(::File)
+            if (file?.isFile != true) {
+                Toast.makeText(context, R.string.file_no_longer_exists, Toast.LENGTH_SHORT).show()
+                return
+            }
+            FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        }
+        val extension = recent.fileName.substringAfterLast('.', "").lowercase(Locale.ROOT)
+        val mimeType = outputMimeType(extension)
+            ?: context.contentResolver.getType(contentUri)
+            ?: "application/octet-stream"
+        val intent = if (share) {
+            Intent(Intent.ACTION_SEND).apply {
+                type = mimeType
+                putExtra(Intent.EXTRA_STREAM, contentUri)
+                clipData = ClipData.newRawUri(recent.fileName, contentUri)
+            }
+        } else {
+            Intent(Intent.ACTION_VIEW).setDataAndType(contentUri, mimeType)
+        }
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        val title = context.getString(if (share) R.string.share_file else R.string.open_file)
+        context.startActivity(Intent.createChooser(intent, title))
+    } catch (error: Exception) {
+        val message = if (share) R.string.error_sharing_file else R.string.error_opening_file
+        Toast.makeText(context, context.getString(message, error.localizedMessage), Toast.LENGTH_SHORT).show()
     }
 }
 
@@ -207,8 +268,11 @@ internal fun getOutputExtension(tool: PdfTool, uri: Uri): String {
     }
 }
 
-internal fun getOutputMimeType(tool: PdfTool, uri: Uri): String {
-    return when (getOutputExtension(tool, uri)) {
+internal fun getOutputMimeType(tool: PdfTool, uri: Uri): String =
+    outputMimeType(getOutputExtension(tool, uri)) ?: "application/octet-stream"
+
+private fun outputMimeType(extension: String): String? =
+    when (extension) {
         "txt" -> "text/plain"
         "jpg", "jpeg" -> "image/jpeg"
         "png" -> "image/png"
@@ -220,9 +284,8 @@ internal fun getOutputMimeType(tool: PdfTool, uri: Uri): String {
         "xlsx" -> "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
         "md" -> "text/markdown"
         "pdf" -> "application/pdf"
-        else -> "application/octet-stream"
+        else -> MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension)
     }
-}
 
 internal fun getActionButtonText(toolId: String): String {
     return when (toolId) {
@@ -290,31 +353,21 @@ internal fun getFileNameFromUri(context: Context, uri: Uri): String {
 }
 
 internal fun getFileSizeFromUri(context: Context, uri: Uri): String {
-    var size: Long = 0
-    if (uri.scheme == "content") {
-        val cursor = context.contentResolver.query(uri, null, null, null, null)
-        try {
-            if (cursor != null && cursor.moveToFirst()) {
-                val index = cursor.getColumnIndex(android.provider.OpenableColumns.SIZE)
-                if (index >= 0) {
-                    size = cursor.getLong(index)
-                }
+    val size = if (uri.scheme == "content") {
+        runCatching {
+            val columns = arrayOf(OpenableColumns.SIZE)
+            context.contentResolver.query(uri, columns, null, null, null)?.use { cursor ->
+                val index = cursor.getColumnIndex(OpenableColumns.SIZE)
+                if (index >= 0 && cursor.moveToFirst()) cursor.getLong(index) else 0L
             }
-        } catch (e: Exception) {
-            // Fallback
-        } finally {
-            cursor?.close()
-        }
+        }.getOrNull() ?: 0L
+    } else {
+        0L
     }
-    if (size == 0L) {
-        val path = uri.path
-        if (path != null) {
-            val file = File(path)
-            if (file.exists()) {
-                size = file.length()
-            }
-        }
-    }
+    return formatFileSizeLabel(if (size > 0) size else uri.path?.let { File(it).length() } ?: 0L)
+}
+
+private fun formatFileSizeLabel(size: Long): String {
     if (size <= 0) return "Unknown size"
     val kb = size / 1024.0
     val mb = kb / 1024.0

@@ -106,14 +106,17 @@ fun MainNavigation() {
             entry<ToolDetail> { key ->
                 val tool = navigationViewModel.getToolById(key.toolId)
                 if (tool != null) {
-                    if (tool.isImplemented) {
-                        ToolScreen(
+                    when {
+                        tool.id == "scan_to_pdf" -> ScanFlowScreen(
+                            onBack = { backStack.removeLastOrNull() },
+                            modifier = Modifier.safeDrawingPadding()
+                        )
+                        tool.isImplemented -> ToolScreen(
                             tool = tool,
                             onBack = { backStack.removeLastOrNull() },
                             modifier = Modifier.safeDrawingPadding()
                         )
-                    } else {
-                        ComingSoonScreen(
+                        else -> ComingSoonScreen(
                             tool = tool,
                             onBack = { backStack.removeLastOrNull() },
                             modifier = Modifier.safeDrawingPadding()

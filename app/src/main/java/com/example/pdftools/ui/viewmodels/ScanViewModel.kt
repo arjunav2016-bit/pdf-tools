@@ -143,12 +143,6 @@ class ScanViewModel @Inject constructor(
 
     // --- Navigation ---
 
-    fun goToReview() {
-        if (_scannedPages.value.isNotEmpty()) {
-            _flowState.value = ScanFlowState.Review
-        }
-    }
-
     fun goToLauncher() {
         _flowState.value = ScanFlowState.Launcher
     }

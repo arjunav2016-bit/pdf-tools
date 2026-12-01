@@ -10,8 +10,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CropFree
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Visibility
-import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -22,93 +20,12 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.example.pdftools.R
-import com.example.pdftools.data.PdfTool
 import com.example.pdftools.ui.components.PdfPagePreview
 import com.example.pdftools.ui.viewmodels.ToolViewModel
-import java.io.File
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun PasswordToolConfig(
-    viewModel: ToolViewModel,
-    tool: PdfTool,
-    accentColor: Color
-) {
-    val config by viewModel.passwordConfig.collectAsState()
-    var passwordVisible by remember { mutableStateOf(false) }
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Text(
-            text = if (tool.id == "protect_pdf") {
-                stringResource(R.string.tool_set_password)
-            } else {
-                stringResource(R.string.tool_enter_password)
-            },
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onSurface
-        )
-        OutlinedTextField(
-            value = config.password,
-            onValueChange = { viewModel.passwordConfig.value = config.copy(password = it) },
-            placeholder = {
-                Text(
-                    text = if (tool.id == "protect_pdf") {
-                        stringResource(R.string.tool_choose_strong_password)
-                    } else {
-                        stringResource(R.string.tool_enter_document_password)
-                    },
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
-                )
-            },
-            singleLine = true,
-            visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
-            trailingIcon = {
-                val image = if (passwordVisible) Icons.Filled.Visibility else Icons.Filled.VisibilityOff
-                val description = if (passwordVisible) {
-                    stringResource(R.string.tool_hide_password)
-                } else {
-                    stringResource(R.string.tool_show_password)
-                }
-                IconButton(onClick = { passwordVisible = !passwordVisible }) {
-                    Icon(imageVector = image, contentDescription = description)
-                }
-            },
-            shape = RoundedCornerShape(16.dp),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = accentColor,
-                unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f),
-                focusedLabelColor = accentColor,
-                focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow
-            ),
-            modifier = Modifier.fillMaxWidth()
-        )
-        Text(
-            text = if (tool.id == "protect_pdf") {
-                stringResource(R.string.tool_protect_pdf_help)
-            } else {
-                stringResource(R.string.tool_unlock_pdf_help)
-            },
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 4.dp)
-        )
-    }
-}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -118,26 +35,13 @@ fun RedactToolConfig(
 ) {
     val config by viewModel.redactConfig.collectAsState()
     val selectedFiles by viewModel.selectedFiles.collectAsState()
+    val pageCount by viewModel.pageCount.collectAsState()
     val context = LocalContext.current
-    var totalPages by remember { mutableStateOf(1) }
+    val selectedFile = selectedFiles.firstOrNull()
+    val totalPages = (pageCount ?: 1).coerceAtLeast(1)
 
-    LaunchedEffect(selectedFiles) {
-        if (selectedFiles.isEmpty()) return@LaunchedEffect
-        try {
-            context.contentResolver.openInputStream(selectedFiles.first())?.use { input ->
-                val tempFile = File.createTempFile("redact_page_count_", ".pdf", context.cacheDir)
-                try {
-                    tempFile.outputStream().use { output -> input.copyTo(output) }
-                    com.tom_roush.pdfbox.pdmodel.PDDocument.load(tempFile).use { doc ->
-                        totalPages = doc.numberOfPages
-                    }
-                } finally {
-                    tempFile.delete()
-                }
-            }
-        } catch (e: Exception) {
-            e.printStackTrace()
-        }
+    LaunchedEffect(selectedFile) {
+        selectedFile?.let { viewModel.loadPageCount(context, it) }
     }
 
     // Set initial custom values on active load if they are default to match tool screen
@@ -147,7 +51,6 @@ fun RedactToolConfig(
         }
     }
 
-    val selectedFile = selectedFiles.firstOrNull()
     val warningColor = MaterialTheme.colorScheme.error
     val surface = MaterialTheme.colorScheme.surfaceContainer
     val elevatedSurface = MaterialTheme.colorScheme.surfaceContainerHigh

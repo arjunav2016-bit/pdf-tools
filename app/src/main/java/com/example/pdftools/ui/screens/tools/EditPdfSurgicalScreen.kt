@@ -418,8 +418,7 @@ fun EditDashboard(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(50.dp),
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = accentColor)
+                        shape = RoundedCornerShape(12.dp)
                     ) {
                         Icon(Icons.Filled.FolderOpen, contentDescription = null)
                         Spacer(modifier = Modifier.width(8.dp))
@@ -604,8 +603,7 @@ fun EditDashboard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(50.dp),
-                shape = RoundedCornerShape(25.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = accentColor)
+                shape = RoundedCornerShape(25.dp)
             ) {
                 Icon(Icons.Filled.Save, contentDescription = null)
                 Spacer(modifier = Modifier.width(8.dp))
@@ -955,7 +953,6 @@ fun TextToolView(
                                 }
                                 showEditDialog = false
                             },
-                            colors = ButtonDefaults.buttonColors(containerColor = accentColor),
                             modifier = Modifier.weight(1f)
                         ) {
                             Text("Apply")
@@ -1623,7 +1620,6 @@ fun MarkupToolView(
                                 }
                                 stickyNoteTextDialog = false
                             },
-                            colors = ButtonDefaults.buttonColors(containerColor = accentColor),
                             modifier = Modifier.weight(1f)
                         ) {
                             Text("Save")

@@ -1,22 +1,12 @@
 package com.example.pdftools.ui.screens
 
 import android.content.Context
-import android.content.Intent
-import android.net.Uri
-import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.scaleIn
-import androidx.compose.animation.slideInVertically
-import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -36,8 +26,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteSweep
-import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PictureAsPdf
@@ -48,7 +36,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LargeTopAppBar
+import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -74,25 +62,21 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.core.content.FileProvider
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.example.pdftools.R
 import com.example.pdftools.theme.LocalDarkTheme
 import com.example.pdftools.ui.components.staggeredFadeIn
 import com.example.pdftools.ui.viewmodels.RecentViewModel
 import com.example.pdftools.data.RecentFile
-import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -136,29 +120,8 @@ fun RecentScreen(
         modifier = modifier.fillMaxSize(),
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         topBar = {
-            LargeTopAppBar(
-                title = {
-                    Column {
-                        Text(
-                            text = stringResource(R.string.recent_files),
-                            style = MaterialTheme.typography.headlineMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = stringResource(R.string.recent_files_subtitle),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                },
-                navigationIcon = {
-                    Icon(
-                        imageVector = Icons.Filled.History,
-                        contentDescription = stringResource(R.string.recent_files),
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(start = 8.dp)
-                    )
-                },
+            TopAppBar(
+                title = { Text(stringResource(R.string.recent_files)) },
                 actions = {
                     if (recents.isNotEmpty()) {
                         IconButton(onClick = { showClearConfirmation = true }) {
@@ -170,7 +133,7 @@ fun RecentScreen(
                         }
                     }
                 },
-                colors = TopAppBarDefaults.largeTopAppBarColors(
+                colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.surface
                 )
             )
@@ -222,8 +185,8 @@ fun RecentScreen(
                             RecentFileItem(
                                 recent = recent,
                                 tool = viewModel.getToolById(recent.toolId),
-                                onOpen = { ctx -> openFile(ctx, recent) },
-                                onShare = { ctx -> shareFile(ctx, recent) }
+                                onOpen = { ctx -> openRecentFile(ctx, recent) },
+                                onShare = { ctx -> shareRecentFile(ctx, recent) }
                             )
                         }
                     }
@@ -245,8 +208,8 @@ private fun RecentFileItem(
     var showMenu by remember { mutableStateOf(false) }
 
     val formattedDate = rememberFormattedDate(recent.timestamp)
-    val sizeStr = rememberFileSize(recent.filePath, context)
-    val available by rememberRecentFileAvailable(recent.filePath)
+    val details by rememberRecentFileDetails(recent.filePath)
+    val available = details?.available
 
     Card(
         modifier = modifier
@@ -301,7 +264,11 @@ private fun RecentFileItem(
                 )
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = if (available == false) "File unavailable" else "$formattedDate - $sizeStr",
+                    text = when {
+                        available == false -> "File unavailable"
+                        details?.size != null -> "$formattedDate - ${details?.size}"
+                        else -> formattedDate
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
                 )
@@ -362,19 +329,6 @@ private fun rememberFormattedDate(timestamp: Long): String {
 }
 
 @Composable
-private fun rememberFileSize(filePath: String, context: Context): String {
-    return remember(filePath) {
-        try {
-            val uri = android.net.Uri.parse(filePath)
-            getFileSizeFromUri(context, uri)
-        } catch (e: Exception) {
-            "Unknown size"
-        }
-    }
-}
-
-
-@Composable
 private fun EmptyRecentsState() {
     AnimatedVisibility(
         visible = true,
@@ -421,79 +375,6 @@ private fun EmptyRecentsState() {
     }
 }
 
-private fun openFile(context: Context, recent: RecentFile) {
-    try {
-        val fileUri = Uri.parse(recent.filePath)
-        val file = File(fileUri.path ?: "")
-        if (!file.exists()) {
-            Toast.makeText(context, context.getString(R.string.file_no_longer_exists), Toast.LENGTH_SHORT).show()
-            return
-        }
-        val contentUri = FileProvider.getUriForFile(context, "com.example.pdftools.fileprovider", file)
-        val mimeType = if (recent.fileName.endsWith(".pdf", ignoreCase = true)) "application/pdf" else "image/jpeg"
-        
-        val intent = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(contentUri, mimeType)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-        context.startActivity(Intent.createChooser(intent, context.getString(R.string.open_file)))
-    } catch (e: Exception) {
-        Toast.makeText(
-            context,
-            context.getString(R.string.error_opening_file, e.localizedMessage),
-            Toast.LENGTH_SHORT
-        ).show()
-    }
-}
-
-private fun shareFile(context: Context, recent: RecentFile) {
-    try {
-        val fileUri = Uri.parse(recent.filePath)
-        val file = File(fileUri.path ?: "")
-        if (!file.exists()) {
-            Toast.makeText(context, context.getString(R.string.file_no_longer_exists), Toast.LENGTH_SHORT).show()
-            return
-        }
-        val contentUri = FileProvider.getUriForFile(context, "com.example.pdftools.fileprovider", file)
-        val mimeType = if (recent.fileName.endsWith(".pdf", ignoreCase = true)) "application/pdf" else "image/jpeg"
-        
-        val intent = Intent(Intent.ACTION_SEND).apply {
-            type = mimeType
-            putExtra(Intent.EXTRA_STREAM, contentUri)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-        context.startActivity(Intent.createChooser(intent, context.getString(R.string.share_file)))
-    } catch (e: Exception) {
-        Toast.makeText(
-            context,
-            context.getString(R.string.error_sharing_file, e.localizedMessage),
-            Toast.LENGTH_SHORT
-        ).show()
-    }
-}
-
-@Composable
-private fun StaggeredListItem(
-    index: Int,
-    content: @Composable () -> Unit
-) {
-    var visible by remember { mutableStateOf(false) }
-    androidx.compose.runtime.LaunchedEffect(Unit) {
-        delay(index * 50L)
-        visible = true
-    }
-    AnimatedVisibility(
-        visible = visible,
-        enter = fadeIn(animationSpec = tween(durationMillis = 400)) +
-                slideInVertically(
-                    initialOffsetY = { it / 2 },
-                    animationSpec = tween(durationMillis = 400)
-                )
-    ) {
-        content()
-    }
-}
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SwipeBackground(dismissState: SwipeToDismissBoxState) {
@@ -533,30 +414,4 @@ private fun SwipeBackground(dismissState: SwipeToDismissBoxState) {
             )
         }
     }
-}
-
-@Composable
-fun Modifier.bounceClick(
-    onClick: () -> Unit
-): Modifier {
-    val interactionSource = remember { MutableInteractionSource() }
-    val isPressed by interactionSource.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (isPressed) 0.96f else 1.0f,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = Spring.StiffnessMedium
-        ),
-        label = "scale"
-    )
-    return this
-        .graphicsLayer {
-            scaleX = scale
-            scaleY = scale
-        }
-        .clickable(
-            interactionSource = interactionSource,
-            indication = LocalIndication.current,
-            onClick = onClick
-        )
 }

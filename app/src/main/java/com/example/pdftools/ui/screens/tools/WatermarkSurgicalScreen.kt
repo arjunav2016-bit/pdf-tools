@@ -630,7 +630,6 @@ fun WatermarkSurgicalScreen(
         if (!isComplete) {
             PdfToolButton(
                 label = "Confirm & Apply Watermark",
-                accentColor = accentColor,
                 onClick = { viewModel.process(tool.id, context) },
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
                 enabled = (if (config.isImage) config.imageUri != null && imageBitmap != null else config.text.isNotEmpty()) && !isProcessing

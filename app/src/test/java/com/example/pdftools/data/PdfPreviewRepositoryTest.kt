@@ -3,6 +3,7 @@ package com.example.pdftools.data
 import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
+import android.util.LruCache
 import androidx.test.core.app.ApplicationProvider
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import com.tom_roush.pdfbox.pdmodel.PDDocument
@@ -121,20 +122,20 @@ class PdfPreviewRepositoryTest {
             assertEquals(3, count1)
             assertEquals(200f to 400f, size1)
 
-            // Modify the cached value in the private maps using reflection
+            // Override the cached values to verify the next read is a cache hit.
             val pageCountCacheField = PdfPreviewRepository::class.java.getDeclaredField("pageCountCache")
             pageCountCacheField.isAccessible = true
             @Suppress("UNCHECKED_CAST")
-            val pageCountCache = pageCountCacheField.get(repository) as MutableMap<String, Int>
-            val countKey = pageCountCache.keys.first { it.contains(uri.toString()) }
-            pageCountCache[countKey] = 99
+            val pageCountCache = pageCountCacheField.get(repository) as LruCache<String, Int>
+            val countKey = pageCountCache.snapshot().keys.first { it.contains(uri.toString()) }
+            pageCountCache.put(countKey, 99)
 
             val pageSizeCacheField = PdfPreviewRepository::class.java.getDeclaredField("pageSizeCache")
             pageSizeCacheField.isAccessible = true
             @Suppress("UNCHECKED_CAST")
-            val pageSizeCache = pageSizeCacheField.get(repository) as MutableMap<String, Pair<Float, Float>>
-            val sizeKey = pageSizeCache.keys.first { it.contains(uri.toString()) }
-            pageSizeCache[sizeKey] = 999f to 999f
+            val pageSizeCache = pageSizeCacheField.get(repository) as LruCache<String, Pair<Float, Float>>
+            val sizeKey = pageSizeCache.snapshot().keys.first { it.contains(uri.toString()) }
+            pageSizeCache.put(sizeKey, 999f to 999f)
 
             // Read again and verify it returns the modified fake values, proving cache hit
             val count2 = repository.getPageCount(context, uri)

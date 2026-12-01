@@ -190,12 +190,8 @@ fun ReduceImageSizeSurgicalScreen(
                                 enabled = false,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(56.dp),
-                                shape = RoundedCornerShape(28.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = accentColor.copy(alpha = 0.4f),
-                                    contentColor = Color.White.copy(alpha = 0.6f)
-                                )
+                                    .heightIn(min = 48.dp),
+                                shape = RoundedCornerShape(28.dp)
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
@@ -203,8 +199,7 @@ fun ReduceImageSizeSurgicalScreen(
                                 ) {
                                     CircularProgressIndicator(
                                         modifier = Modifier.size(20.dp),
-                                        strokeWidth = 2.dp,
-                                        color = Color.White
+                                        strokeWidth = 2.dp
                                     )
                                     Text(
                                         text = progress?.let { "Compressing ${(it * 100).toInt()}%..." }
@@ -219,9 +214,8 @@ fun ReduceImageSizeSurgicalScreen(
                                 onClick = { viewModel.process(tool.id, context) },
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(56.dp),
-                                shape = RoundedCornerShape(28.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = accentColor)
+                                    .heightIn(min = 48.dp),
+                                shape = RoundedCornerShape(28.dp)
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,

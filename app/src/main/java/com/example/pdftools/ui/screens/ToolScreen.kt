@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -49,7 +48,9 @@ import androidx.compose.material.icons.filled.Build
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RadioButtonDefaults
@@ -96,34 +97,17 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.example.pdftools.R
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.geometry.CornerRadius
 import com.example.pdftools.data.PdfTool
 import com.example.pdftools.data.OcrModuleStatus
 import com.example.pdftools.theme.LocalDarkTheme
-import com.example.pdftools.ui.screens.tools.CompareResultDisplayConfig
-import com.example.pdftools.ui.screens.tools.CompressToolConfig
-import com.example.pdftools.ui.screens.tools.MergeToolConfig
-import com.example.pdftools.ui.screens.tools.CropToolConfig
-import com.example.pdftools.ui.screens.tools.EditToolConfig
-import com.example.pdftools.ui.screens.tools.FormsToolConfig
 import com.example.pdftools.ui.screens.tools.HtmlToolConfig
-import com.example.pdftools.ui.screens.tools.OcrResultDisplayConfig
-import com.example.pdftools.ui.screens.tools.OrganizeToolConfig
-import com.example.pdftools.ui.screens.tools.PageNumberToolConfig
-import com.example.pdftools.ui.screens.tools.PageRangeToolConfig
-import com.example.pdftools.ui.screens.tools.SplitToolConfig
-import com.example.pdftools.ui.screens.tools.RemovePagesToolConfig
-import com.example.pdftools.ui.screens.tools.PasswordToolConfig
+import com.example.pdftools.ui.screens.tools.PdfToImageToolConfig
+import com.example.pdftools.ui.screens.tools.PdfToPptToolConfig
+import com.example.pdftools.ui.screens.tools.PdfaToolConfig
 import androidx.compose.material.icons.automirrored.filled.CallSplit
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Lock
-import com.example.pdftools.ui.screens.tools.PdfaToolConfig
 import com.example.pdftools.ui.screens.tools.RedactToolConfig
-import com.example.pdftools.ui.screens.tools.RotateToolConfig
-import com.example.pdftools.ui.screens.tools.ScanToolConfig
-import com.example.pdftools.ui.screens.tools.SignToolConfig
 import com.example.pdftools.ui.screens.tools.SignPdfSurgicalScreen
 import com.example.pdftools.ui.screens.tools.ProtectPdfSurgicalScreen
 import com.example.pdftools.ui.screens.tools.UnlockPdfSurgicalScreen
@@ -131,18 +115,12 @@ import com.example.pdftools.ui.screens.tools.PdfFormsSurgicalScreen
 import com.example.pdftools.ui.screens.tools.EditPdfSurgicalScreen
 import com.example.pdftools.ui.screens.tools.CropPdfSurgicalScreen
 import com.example.pdftools.ui.screens.tools.RotatePdfSurgicalScreen
-import com.example.pdftools.ui.screens.tools.WatermarkToolConfig
 import com.example.pdftools.ui.screens.tools.WatermarkSurgicalScreen
 import com.example.pdftools.ui.screens.tools.PageNumbersSurgicalScreen
-import com.example.pdftools.ui.screens.tools.PdfToImageToolConfig
-import com.example.pdftools.ui.screens.tools.PdfToPptToolConfig
-import com.example.pdftools.ui.screens.tools.PdfToMarkdownToolConfig
 import com.example.pdftools.ui.screens.tools.ReduceImageSizeSurgicalScreen
-import com.example.pdftools.ui.screens.tools.ReduceImageSizeToolConfig
 
 import com.example.pdftools.ui.viewmodels.ToolUiState
 import com.example.pdftools.ui.viewmodels.ToolViewModel
-import com.example.pdftools.ui.viewmodels.ExcelToPdfConfig
 import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.LayersClear
@@ -153,7 +131,6 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Autorenew
 import androidx.compose.runtime.remember
 import androidx.compose.foundation.shape.CircleShape
@@ -174,9 +151,6 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.material.icons.filled.Info
@@ -189,11 +163,9 @@ import com.example.pdftools.ui.components.DragHandleIndicator
 import com.example.pdftools.ui.components.PdfPagePreview
 import com.example.pdftools.ui.viewmodels.OrganizeConfig
 import com.example.pdftools.data.PdfProcessor
-import com.example.pdftools.ui.viewmodels.CompressConfig
 import com.example.pdftools.ui.viewmodels.CompressTier
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.material.icons.filled.RotateRight
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.GridView
@@ -202,9 +174,6 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.material.icons.filled.Slideshow
-import com.example.pdftools.ui.viewmodels.PptToPdfConfig
-import com.example.pdftools.ui.viewmodels.PdfToPptConfig
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Verified
 
@@ -849,8 +818,11 @@ fun ToolScreen(
                                         )
                                     }
                                 }
-                                if (hasToolInput || tool.id == "html_to_pdf") {
-                                    item { ToolConfigSection(tool, viewModel, accentColor) }
+                                when (tool.id) {
+                                    "html_to_pdf" -> item { HtmlToolConfig(viewModel, accentColor) }
+                                    "redact_pdf" -> if (hasToolInput) {
+                                        item { RedactToolConfig(viewModel, accentColor) }
+                                    }
                                 }
                                 (uiState as? ToolUiState.Error)?.let { error ->
                                     item { PdfToolError(error.message) }
@@ -870,7 +842,6 @@ fun ToolScreen(
                                     else viewModel.process(tool.id, context)
                                 },
                                 onCancel = viewModel::cancelProcessing,
-                                accentColor = accentColor
                             )
                         }
                     }
@@ -881,43 +852,12 @@ fun ToolScreen(
 }
 
 private fun toolInputMimeTypes(toolId: String): Array<String> = when (toolId) {
-    "reduce_image_size", "jpg_to_pdf", "scan_to_pdf" -> arrayOf("image/jpeg", "image/png", "image/webp")
+    "reduce_image_size", "jpg_to_pdf" -> arrayOf("image/jpeg", "image/png", "image/webp")
     "html_to_pdf" -> arrayOf("text/html", "text/plain")
     "word_to_pdf" -> arrayOf("application/vnd.openxmlformats-officedocument.wordprocessingml.document")
     "ppt_to_pdf" -> arrayOf("application/vnd.openxmlformats-officedocument.presentationml.presentation")
     "excel_to_pdf" -> arrayOf("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "application/vnd.ms-excel")
     else -> arrayOf("application/pdf")
-}
-
-@Composable
-fun ToolConfigSection(tool: PdfTool, viewModel: ToolViewModel, accentColor: Color) {
-    when (tool.id) {
-        "merge_pdf" -> MergeToolConfig(viewModel, accentColor)
-        "split_pdf" -> SplitToolConfig(viewModel, accentColor)
-        "remove_pages" -> RemovePagesToolConfig(viewModel, accentColor)
-        "extract_pages" -> PageRangeToolConfig(viewModel, tool, accentColor)
-        "rotate_pdf" -> RotateToolConfig(viewModel, accentColor)
-        "protect_pdf", "unlock_pdf" -> PasswordToolConfig(viewModel, tool, accentColor)
-        "add_watermark" -> WatermarkToolConfig(viewModel, accentColor)
-        "add_page_numbers" -> PageNumberToolConfig(viewModel, accentColor)
-        "crop_pdf" -> CropToolConfig(viewModel, accentColor)
-        "compress_pdf" -> CompressToolConfig(viewModel, accentColor)
-        "reduce_image_size" -> ReduceImageSizeToolConfig(viewModel, accentColor)
-        "organize_pdf" -> OrganizeToolConfig(viewModel, accentColor)
-        "pdf_to_pdfa" -> PdfaToolConfig(viewModel, accentColor)
-        "sign_pdf" -> SignToolConfig(viewModel, accentColor)
-        "redact_pdf" -> RedactToolConfig(viewModel, accentColor)
-        "pdf_forms" -> FormsToolConfig(viewModel, accentColor)
-        "scan_to_pdf" -> ScanToolConfig(viewModel, accentColor)
-        "edit_pdf" -> EditToolConfig(viewModel, accentColor)
-        "html_to_pdf" -> HtmlToolConfig(viewModel, accentColor)
-        "pdf_to_jpg" -> PdfToImageToolConfig(viewModel, accentColor)
-        "pdf_to_ppt" -> PdfToPptToolConfig(viewModel, accentColor)
-        "pdf_to_markdown" -> PdfToMarkdownToolConfig(viewModel, accentColor)
-
-        "ocr_pdf" -> OcrResultDisplayConfig(viewModel, accentColor)
-        "compare_pdf" -> CompareResultDisplayConfig(viewModel, accentColor)
-    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -1261,12 +1201,7 @@ fun ExtractPagesSurgicalScreen(
                                 onClick = { viewModel.process(tool.id, context) },
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(56.dp),
-                                shape = RoundedCornerShape(28.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = accentColor,
-                                    contentColor = Color.White
-                                )
+                                    .heightIn(min = 48.dp)
                             ) {
                                 Row(
                                     horizontalArrangement = Arrangement.Center,
@@ -1534,7 +1469,6 @@ fun MergePdfSurgicalScreen(
                         onRun = { viewModel.process(tool.id, context) },
                         onCancel = viewModel::cancelProcessing,
                         modifier = Modifier.padding(horizontal = 20.dp),
-                        accentColor = accentColor
                     )
                 }
             }
@@ -1822,14 +1756,7 @@ fun SplitPdfSurgicalScreen(
                                 enabled = false,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(56.dp),
-                                shape = RoundedCornerShape(28.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = accentColor.copy(alpha = 0.4f),
-                                    contentColor = Color.White.copy(alpha = 0.6f),
-                                    disabledContainerColor = accentColor.copy(alpha = 0.4f),
-                                    disabledContentColor = Color.White.copy(alpha = 0.6f)
-                                )
+                                    .heightIn(min = 48.dp)
                             ) {
                                 Row(
                                     horizontalArrangement = Arrangement.Center,
@@ -1838,15 +1765,13 @@ fun SplitPdfSurgicalScreen(
                                     Icon(
                                         imageVector = Icons.AutoMirrored.Filled.CallSplit,
                                         contentDescription = null,
-                                        modifier = Modifier.size(20.dp),
-                                        tint = Color.White.copy(alpha = 0.6f)
+                                        modifier = Modifier.size(20.dp)
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Text(
                                         text = stringResource(R.string.tool_split_action_button),
                                         style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color.White.copy(alpha = 0.6f)
+                                        fontWeight = FontWeight.Bold
                                     )
                                 }
                             }
@@ -1855,12 +1780,7 @@ fun SplitPdfSurgicalScreen(
                                 onClick = { viewModel.process(tool.id, context) },
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(56.dp),
-                                shape = RoundedCornerShape(28.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = accentColor,
-                                    contentColor = Color.White
-                                )
+                                    .heightIn(min = 48.dp)
                             ) {
                                 Row(
                                     horizontalArrangement = Arrangement.Center,
@@ -2226,14 +2146,7 @@ fun RemovePagesSurgicalScreen(
                                 enabled = false,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(56.dp),
-                                shape = RoundedCornerShape(28.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = accentColor.copy(alpha = 0.4f),
-                                    contentColor = Color.White.copy(alpha = 0.6f),
-                                    disabledContainerColor = accentColor.copy(alpha = 0.4f),
-                                    disabledContentColor = Color.White.copy(alpha = 0.6f)
-                                )
+                                    .heightIn(min = 48.dp)
                             ) {
                                 Row(
                                     horizontalArrangement = Arrangement.Center,
@@ -2242,15 +2155,13 @@ fun RemovePagesSurgicalScreen(
                                     Icon(
                                         imageVector = Icons.Filled.Delete,
                                         contentDescription = null,
-                                        modifier = Modifier.size(20.dp),
-                                        tint = Color.White.copy(alpha = 0.6f)
+                                        modifier = Modifier.size(20.dp)
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Text(
                                         text = "Removing...",
                                         style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color.White.copy(alpha = 0.6f)
+                                        fontWeight = FontWeight.Bold
                                     )
                                 }
                             }
@@ -2260,14 +2171,7 @@ fun RemovePagesSurgicalScreen(
                                 enabled = selectedCount > 0,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(56.dp),
-                                shape = RoundedCornerShape(28.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = accentColor,
-                                    contentColor = Color.White,
-                                    disabledContainerColor = accentColor.copy(alpha = 0.3f),
-                                    disabledContentColor = Color.White.copy(alpha = 0.5f)
-                                )
+                                    .heightIn(min = 48.dp)
                             ) {
                                 Row(
                                     horizontalArrangement = Arrangement.Center,
@@ -2879,14 +2783,7 @@ fun OrganizePdfSurgicalScreen(
                                 enabled = false,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(56.dp),
-                                shape = RoundedCornerShape(28.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = accentColor.copy(alpha = 0.4f),
-                                    contentColor = Color.White.copy(alpha = 0.6f),
-                                    disabledContainerColor = accentColor.copy(alpha = 0.4f),
-                                    disabledContentColor = Color.White.copy(alpha = 0.6f)
-                                )
+                                    .heightIn(min = 48.dp)
                             ) {
                                 Row(
                                     horizontalArrangement = Arrangement.Center,
@@ -2895,15 +2792,13 @@ fun OrganizePdfSurgicalScreen(
                                     Icon(
                                         imageVector = Icons.Filled.GridView,
                                         contentDescription = null,
-                                        modifier = Modifier.size(20.dp),
-                                        tint = Color.White.copy(alpha = 0.6f)
+                                        modifier = Modifier.size(20.dp)
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Text(
                                         text = "Saving PDF...",
                                         style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color.White.copy(alpha = 0.6f)
+                                        fontWeight = FontWeight.Bold
                                     )
                                 }
                             }
@@ -2913,14 +2808,7 @@ fun OrganizePdfSurgicalScreen(
                                 enabled = organizedCount > 0,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(56.dp),
-                                shape = RoundedCornerShape(28.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = accentColor,
-                                    contentColor = Color.White,
-                                    disabledContainerColor = accentColor.copy(alpha = 0.3f),
-                                    disabledContentColor = Color.White.copy(alpha = 0.5f)
-                                )
+                                    .heightIn(min = 48.dp)
                             ) {
                                 Row(
                                     horizontalArrangement = Arrangement.Center,
@@ -3139,7 +3027,6 @@ fun CompressPdfSurgicalScreen(
                 progress = progress,
                 onRun = { viewModel.process(tool.id, context) },
                 onCancel = viewModel::cancelProcessing,
-                accentColor = accentColor
             )
         }
     }
@@ -3432,14 +3319,7 @@ fun RepairPdfSurgicalScreen(
                                 enabled = false,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(56.dp),
-                                shape = RoundedCornerShape(28.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = accentColor.copy(alpha = 0.4f),
-                                    contentColor = Color.White.copy(alpha = 0.6f),
-                                    disabledContainerColor = accentColor.copy(alpha = 0.4f),
-                                    disabledContentColor = Color.White.copy(alpha = 0.6f)
-                                )
+                                    .heightIn(min = 48.dp)
                             ) {
                                 Row(
                                     horizontalArrangement = Arrangement.Center,
@@ -3448,15 +3328,13 @@ fun RepairPdfSurgicalScreen(
                                     Icon(
                                         imageVector = Icons.Filled.Build,
                                         contentDescription = "Build Icon",
-                                        tint = Color.White.copy(alpha = 0.6f),
                                         modifier = Modifier.size(24.dp)
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Text(
                                         text = "Repairing...",
                                         style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color.White.copy(alpha = 0.6f)
+                                        fontWeight = FontWeight.Bold
                                     )
                                 }
                             }
@@ -3465,12 +3343,7 @@ fun RepairPdfSurgicalScreen(
                                 onClick = { viewModel.process(tool.id, context) },
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(56.dp),
-                                shape = RoundedCornerShape(28.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = accentColor,
-                                    contentColor = Color.White
-                                )
+                                    .heightIn(min = 48.dp)
                             ) {
                                 Row(
                                     horizontalArrangement = Arrangement.Center,
@@ -3479,7 +3352,6 @@ fun RepairPdfSurgicalScreen(
                                     Icon(
                                         imageVector = Icons.Filled.Build,
                                         contentDescription = "Build Icon",
-                                        tint = Color.White,
                                         modifier = Modifier.size(24.dp)
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
@@ -3866,12 +3738,7 @@ fun OcrPdfSurgicalScreen(
                             onClick = { viewModel.resetCurrentRun() },
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(56.dp),
-                            shape = RoundedCornerShape(28.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = accentColor,
-                                contentColor = Color.White
-                            )
+                                .heightIn(min = 48.dp)
                         ) {
                             Text(
                                 text = "Done",
@@ -4143,9 +4010,6 @@ fun OcrPdfSurgicalScreen(
                                     } else {
                                         Button(
                                             onClick = { viewModel.downloadOcrLanguage(selectedLangCode) },
-                                            colors = ButtonDefaults.buttonColors(
-                                                containerColor = accentColor
-                                            ),
                                             shape = RoundedCornerShape(20.dp)
                                         ) {
                                             Text(
@@ -4355,14 +4219,7 @@ fun OcrPdfSurgicalScreen(
                                 enabled = false,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(56.dp),
-                                shape = RoundedCornerShape(28.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = accentColor.copy(alpha = 0.4f),
-                                    contentColor = Color.White.copy(alpha = 0.6f),
-                                    disabledContainerColor = accentColor.copy(alpha = 0.4f),
-                                    disabledContentColor = Color.White.copy(alpha = 0.6f)
-                                )
+                                    .heightIn(min = 48.dp)
                             ) {
                                 Row(
                                     horizontalArrangement = Arrangement.Center,
@@ -4371,15 +4228,13 @@ fun OcrPdfSurgicalScreen(
                                     Icon(
                                         imageVector = Icons.Filled.DocumentScanner,
                                         contentDescription = "OCR Running",
-                                        tint = Color.White.copy(alpha = 0.6f),
                                         modifier = Modifier.size(24.dp)
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Text(
                                         text = "Performing OCR...",
                                         style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color.White.copy(alpha = 0.6f)
+                                        fontWeight = FontWeight.Bold
                                     )
                                 }
                             }
@@ -4389,14 +4244,7 @@ fun OcrPdfSurgicalScreen(
                                 enabled = selectedLangCode == "latin" || selectedStatus is OcrModuleStatus.Ready,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(56.dp),
-                                shape = RoundedCornerShape(28.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = accentColor,
-                                    contentColor = Color.White,
-                                    disabledContainerColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f),
-                                    disabledContentColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
-                                )
+                                    .heightIn(min = 48.dp)
                             ) {
                                 Row(
                                     horizontalArrangement = Arrangement.Center,
@@ -4405,7 +4253,6 @@ fun OcrPdfSurgicalScreen(
                                     Icon(
                                         imageVector = Icons.Filled.DocumentScanner,
                                         contentDescription = "Run OCR",
-                                        tint = Color.White,
                                         modifier = Modifier.size(24.dp)
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
@@ -4956,12 +4803,7 @@ fun JpgToPdfSurgicalScreen(
                             onClick = { viewModel.process(tool.id, context) },
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(56.dp),
-                            shape = RoundedCornerShape(28.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = accentColor,
-                                contentColor = Color.White
-                            )
+                                .heightIn(min = 48.dp)
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -4969,8 +4811,7 @@ fun JpgToPdfSurgicalScreen(
                             ) {
                                 Icon(
                                     imageVector = Icons.Filled.PictureAsPdf,
-                                    contentDescription = "Convert",
-                                    tint = Color.White
+                                    contentDescription = "Convert"
                                 )
                                 Text(
                                     text = "Convert to PDF",
@@ -5238,33 +5079,16 @@ fun PdfToWordSurgicalScreen(
                                 )
                             }
 
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .background(panelBackground, RoundedCornerShape(14.dp))
-                                    .padding(4.dp),
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                listOf("standard" to "Standard", "ocr" to "OCR").forEach { (mode, label) ->
-                                    val selected = config.conversionMode == mode
-                                    Box(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .height(40.dp)
-                                            .clip(RoundedCornerShape(11.dp))
-                                            .background(if (selected) wordBlue else Color.Transparent)
-                                            .clickable {
-                                                viewModel.pdfToWordConfig.value = config.copy(conversionMode = mode)
-                                            },
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(
-                                            text = label,
-                                            style = MaterialTheme.typography.labelLarge,
-                                            fontWeight = FontWeight.Bold,
-                                            color = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
+                            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                                val modes = listOf("standard" to "Standard", "ocr" to "OCR")
+                                modes.forEachIndexed { index, (mode, label) ->
+                                    SegmentedButton(
+                                        selected = config.conversionMode == mode,
+                                        onClick = {
+                                            viewModel.pdfToWordConfig.value = config.copy(conversionMode = mode)
+                                        },
+                                        shape = SegmentedButtonDefaults.itemShape(index = index, count = modes.size)
+                                    ) { Text(label) }
                                 }
                             }
                         }
@@ -5324,11 +5148,6 @@ fun PdfToWordSurgicalScreen(
                                 onCheckedChange = { value ->
                                     viewModel.pdfToWordConfig.value = config.copy(keepOriginalLayout = value)
                                 },
-                                colors = SwitchDefaults.colors(
-                                    checkedThumbColor = Color.White,
-                                    checkedTrackColor = wordBlue,
-                                    uncheckedBorderColor = MaterialTheme.colorScheme.outline
-                                )
                             )
                         }
                     }
@@ -5383,12 +5202,7 @@ fun PdfToWordSurgicalScreen(
                             enabled = !isProcessing,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(56.dp),
-                            shape = RoundedCornerShape(28.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = wordBlue,
-                                contentColor = Color.White
-                            )
+                                .heightIn(min = 48.dp)
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -5397,7 +5211,6 @@ fun PdfToWordSurgicalScreen(
                                 Icon(
                                     imageVector = Icons.Filled.Description,
                                     contentDescription = "Convert to Word",
-                                    tint = Color.White,
                                     modifier = Modifier.size(20.dp)
                                 )
                                 Text(
@@ -5704,11 +5517,6 @@ fun WordToPdfSurgicalScreen(
                                 onCheckedChange = { value ->
                                     viewModel.wordToPdfConfig.value = config.copy(maintainLayout = value)
                                 },
-                                colors = SwitchDefaults.colors(
-                                    checkedThumbColor = Color.White,
-                                    checkedTrackColor = accentColor,
-                                    uncheckedBorderColor = MaterialTheme.colorScheme.outline
-                                )
                             )
                         }
                     }
@@ -5799,12 +5607,7 @@ fun WordToPdfSurgicalScreen(
                             onClick = { viewModel.process(tool.id, context) },
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(56.dp),
-                            shape = RoundedCornerShape(28.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = accentColor,
-                                contentColor = Color.White
-                            )
+                                .heightIn(min = 48.dp)
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -5812,8 +5615,7 @@ fun WordToPdfSurgicalScreen(
                             ) {
                                 Icon(
                                     imageVector = Icons.Filled.PictureAsPdf,
-                                    contentDescription = "Convert",
-                                    tint = Color.White
+                                    contentDescription = "Convert"
                                 )
                                 Text(
                                     text = "Convert to PDF",
@@ -6295,11 +6097,6 @@ fun ExcelToPdfSurgicalScreen(
                                 onCheckedChange = { value ->
                                     viewModel.excelToPdfConfig.value = config.copy(showGridlines = value)
                                 },
-                                colors = SwitchDefaults.colors(
-                                    checkedThumbColor = Color.White,
-                                    checkedTrackColor = accentColor,
-                                    uncheckedBorderColor = MaterialTheme.colorScheme.outline
-                                )
                             )
                         }
                     }
@@ -6323,12 +6120,7 @@ fun ExcelToPdfSurgicalScreen(
                             onClick = { viewModel.process(tool.id, context) },
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(56.dp),
-                            shape = RoundedCornerShape(28.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = accentColor,
-                                contentColor = Color.White
-                            )
+                                .heightIn(min = 48.dp)
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -6336,8 +6128,7 @@ fun ExcelToPdfSurgicalScreen(
                             ) {
                                 Icon(
                                     imageVector = Icons.Filled.PictureAsPdf,
-                                    contentDescription = "Convert",
-                                    tint = Color.White
+                                    contentDescription = "Convert"
                                 )
                                 Text(
                                     text = "Convert to PDF",
@@ -7143,11 +6934,6 @@ fun PptToPdfSurgicalScreen(
                                 onCheckedChange = { value ->
                                     viewModel.pptToPdfConfig.value = config.copy(includeNotes = value)
                                 },
-                                colors = SwitchDefaults.colors(
-                                    checkedThumbColor = Color.White,
-                                    checkedTrackColor = accentColor,
-                                    uncheckedBorderColor = MaterialTheme.colorScheme.outline
-                                )
                             )
                         }
                     }
@@ -7219,12 +7005,7 @@ fun PptToPdfSurgicalScreen(
                             enabled = canConvert,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(56.dp),
-                            shape = RoundedCornerShape(28.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = accentColor,
-                                contentColor = Color.White
-                            )
+                                .heightIn(min = 48.dp)
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -7232,8 +7013,7 @@ fun PptToPdfSurgicalScreen(
                             ) {
                                 Icon(
                                     imageVector = Icons.Filled.PictureAsPdf,
-                                    contentDescription = "Convert",
-                                    tint = Color.White
+                                    contentDescription = "Convert"
                                 )
                                 Text(
                                     text = "Convert to PDF",
@@ -7466,14 +7246,7 @@ fun PdfToImageSurgicalScreen(
                                 enabled = false,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(56.dp),
-                                shape = RoundedCornerShape(28.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = accentColor.copy(alpha = 0.4f),
-                                    contentColor = Color.White.copy(alpha = 0.6f),
-                                    disabledContainerColor = accentColor.copy(alpha = 0.4f),
-                                    disabledContentColor = Color.White.copy(alpha = 0.6f)
-                                )
+                                    .heightIn(min = 48.dp)
                             ) {
                                 Row(
                                     horizontalArrangement = Arrangement.Center,
@@ -7481,15 +7254,13 @@ fun PdfToImageSurgicalScreen(
                                 ) {
                                     androidx.compose.material3.CircularProgressIndicator(
                                         modifier = Modifier.size(24.dp),
-                                        color = Color.White,
                                         strokeWidth = 2.dp
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Text(
                                         text = "Converting...",
                                         style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color.White.copy(alpha = 0.6f)
+                                        fontWeight = FontWeight.Bold
                                     )
                                 }
                             }
@@ -7498,12 +7269,7 @@ fun PdfToImageSurgicalScreen(
                                 onClick = { viewModel.process(tool.id, context) },
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(56.dp),
-                                shape = RoundedCornerShape(28.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = accentColor,
-                                    contentColor = Color.White
-                                )
+                                    .heightIn(min = 48.dp)
                             ) {
                                 Row(
                                     horizontalArrangement = Arrangement.Center,
@@ -7512,7 +7278,6 @@ fun PdfToImageSurgicalScreen(
                                     Icon(
                                         imageVector = Icons.Filled.Autorenew,
                                         contentDescription = "Convert",
-                                        tint = Color.White,
                                         modifier = Modifier.size(24.dp)
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
@@ -7690,14 +7455,7 @@ fun PdfToPptSurgicalScreen(
                                 enabled = false,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(56.dp),
-                                shape = RoundedCornerShape(28.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = accentColor.copy(alpha = 0.4f),
-                                    contentColor = Color.White.copy(alpha = 0.6f),
-                                    disabledContainerColor = accentColor.copy(alpha = 0.4f),
-                                    disabledContentColor = Color.White.copy(alpha = 0.6f)
-                                )
+                                    .heightIn(min = 48.dp)
                             ) {
                                 Row(
                                     horizontalArrangement = Arrangement.Center,
@@ -7705,15 +7463,13 @@ fun PdfToPptSurgicalScreen(
                                 ) {
                                     androidx.compose.material3.CircularProgressIndicator(
                                         modifier = Modifier.size(24.dp),
-                                        color = Color.White,
                                         strokeWidth = 2.dp
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Text(
                                         text = "Converting...",
                                         style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color.White.copy(alpha = 0.6f)
+                                        fontWeight = FontWeight.Bold
                                     )
                                 }
                             }
@@ -7722,12 +7478,7 @@ fun PdfToPptSurgicalScreen(
                                 onClick = { viewModel.process(tool.id, context) },
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(56.dp),
-                                shape = RoundedCornerShape(28.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = accentColor,
-                                    contentColor = Color.White
-                                )
+                                    .heightIn(min = 48.dp)
                             ) {
                                 Row(
                                     horizontalArrangement = Arrangement.Center,
@@ -7736,7 +7487,6 @@ fun PdfToPptSurgicalScreen(
                                     Icon(
                                         imageVector = Icons.Filled.AutoAwesome,
                                         contentDescription = "Convert",
-                                        tint = Color.White,
                                         modifier = Modifier.size(24.dp)
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
@@ -7909,14 +7659,7 @@ fun PdfToPdfaSurgicalScreen(
                                 enabled = false,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(56.dp),
-                                shape = RoundedCornerShape(28.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = accentColor.copy(alpha = 0.4f),
-                                    contentColor = Color.White.copy(alpha = 0.6f),
-                                    disabledContainerColor = accentColor.copy(alpha = 0.4f),
-                                    disabledContentColor = Color.White.copy(alpha = 0.6f)
-                                )
+                                    .heightIn(min = 48.dp)
                             ) {
                                 Row(
                                     horizontalArrangement = Arrangement.Center,
@@ -7924,15 +7667,13 @@ fun PdfToPdfaSurgicalScreen(
                                 ) {
                                     androidx.compose.material3.CircularProgressIndicator(
                                         modifier = Modifier.size(24.dp),
-                                        color = Color.White,
                                         strokeWidth = 2.dp
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Text(
                                         text = "Converting...",
                                         style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color.White.copy(alpha = 0.6f)
+                                        fontWeight = FontWeight.Bold
                                     )
                                 }
                             }
@@ -7941,12 +7682,7 @@ fun PdfToPdfaSurgicalScreen(
                                 onClick = { viewModel.process(tool.id, context) },
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(56.dp),
-                                shape = RoundedCornerShape(28.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = accentColor,
-                                    contentColor = Color.White
-                                )
+                                    .heightIn(min = 48.dp)
                             ) {
                                 Row(
                                     horizontalArrangement = Arrangement.Center,
@@ -7955,7 +7691,6 @@ fun PdfToPdfaSurgicalScreen(
                                     Icon(
                                         imageVector = Icons.Filled.Verified,
                                         contentDescription = "Convert",
-                                        tint = Color.White,
                                         modifier = Modifier.size(24.dp)
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
@@ -8288,12 +8023,7 @@ fun PdfToExcelSurgicalScreen(
                             enabled = !isProcessing,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(56.dp),
-                            shape = RoundedCornerShape(28.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = excelGreen,
-                                contentColor = Color.White
-                            )
+                                .heightIn(min = 48.dp)
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -8302,7 +8032,6 @@ fun PdfToExcelSurgicalScreen(
                                 Icon(
                                     imageVector = Icons.Filled.GridView,
                                     contentDescription = "Convert to Excel",
-                                    tint = Color.White,
                                     modifier = Modifier.size(20.dp)
                                 )
                                 Text(
@@ -8574,11 +8303,6 @@ fun PdfToMarkdownSurgicalScreen(
                                 onCheckedChange = { value ->
                                     viewModel.pdfToMarkdownConfig.value = config.copy(runOcr = value)
                                 },
-                                colors = SwitchDefaults.colors(
-                                    checkedThumbColor = Color.White,
-                                    checkedTrackColor = mdAccent,
-                                    uncheckedBorderColor = MaterialTheme.colorScheme.outline
-                                )
                             )
                         }
                     }
@@ -8636,11 +8360,6 @@ fun PdfToMarkdownSurgicalScreen(
                                 onCheckedChange = { value ->
                                     viewModel.pdfToMarkdownConfig.value = config.copy(includePageBorders = value)
                                 },
-                                colors = SwitchDefaults.colors(
-                                    checkedThumbColor = Color.White,
-                                    checkedTrackColor = mdAccent,
-                                    uncheckedBorderColor = MaterialTheme.colorScheme.outline
-                                )
                             )
                         }
                     }
@@ -8693,12 +8412,7 @@ fun PdfToMarkdownSurgicalScreen(
                             enabled = !isProcessing,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(56.dp),
-                            shape = RoundedCornerShape(28.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = mdAccent,
-                                contentColor = Color.White
-                            )
+                                .heightIn(min = 48.dp)
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -8707,7 +8421,6 @@ fun PdfToMarkdownSurgicalScreen(
                                 Icon(
                                     imageVector = Icons.Filled.Code,
                                     contentDescription = "Convert to Markdown",
-                                    tint = Color.White,
                                     modifier = Modifier.size(20.dp)
                                 )
                                 Text(

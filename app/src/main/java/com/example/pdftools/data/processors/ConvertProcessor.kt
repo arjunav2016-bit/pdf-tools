@@ -72,7 +72,6 @@ import com.example.pdftools.utils.PageRangeUtils
 import kotlinx.coroutines.flow.first
 import com.google.android.gms.tasks.Tasks
 import kotlinx.coroutines.CancellationException
-import org.apache.poi.xslf.usermodel.XSLFTextBox
 
 
 import javax.inject.Inject
@@ -2696,27 +2695,6 @@ $slideRels
         return pageText
     }
 
-    private fun fillTextBoxWithTextInternal(
-        contentBox: XSLFTextBox,
-        text: String,
-        fontSize: Double
-    ) {
-        val lines = text.split("\n")
-        var isFirst = true
-        for (line in lines) {
-            val para = if (isFirst) {
-                contentBox.textParagraphs.firstOrNull() ?: contentBox.addNewTextParagraph()
-            } else {
-                contentBox.addNewTextParagraph()
-            }
-            val run = para.addNewTextRun()
-            run.setText(line)
-            run.fontSize = fontSize
-            isFirst = false
-        }
-    }
-
-
     private class SpreadsheetTextStripper : PDFTextStripper() {
         private var previous: TextPosition? = null
         private var wordSeparatorPending = false
@@ -3314,76 +3292,6 @@ $slideRels
             }
         } catch (t: Throwable) {}
         return null
-    }
-
-    private fun setPresentationSlideSizeSafe(slideShow: XMLSlideShow, width: Int, height: Int) {
-        try {
-            val dimClass = Class.forName("java.awt.Dimension")
-            val dimConstructor = dimClass.getConstructor(Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
-            val dimInstance = dimConstructor.newInstance(width, height)
-            
-            val setPageSizeMethod = slideShow.javaClass.getMethod("setPageSize", dimClass)
-            setPageSizeMethod.invoke(slideShow, dimInstance)
-            return
-        } catch (e: Throwable) {
-            Log.d("ConvertProcessor", "java.awt.Dimension missing, setting slide size via XML: ${e.message}")
-        }
-
-        try {
-            val ctPres = slideShow.javaClass.getMethod("getCTPresentation").invoke(slideShow) ?: return
-            val sldSz = try {
-                ctPres.javaClass.getMethod("getSldSz").invoke(ctPres) ?: ctPres.javaClass.getMethod("addNewSldSz").invoke(ctPres)
-            } catch (e: Throwable) {
-                ctPres.javaClass.getMethod("addNewSldSz").invoke(ctPres)
-            }
-            if (sldSz != null) {
-                sldSz.javaClass.getMethod("setCx", Int::class.javaPrimitiveType).invoke(sldSz, width * 12700)
-                sldSz.javaClass.getMethod("setCy", Int::class.javaPrimitiveType).invoke(sldSz, height * 12700)
-            }
-        } catch (e: Throwable) {
-            Log.e("ConvertProcessor", "Failed to set slide size via XML", e)
-        }
-    }
-
-    private fun setShapeAnchorSafe(shape: org.apache.poi.xslf.usermodel.XSLFShape, x: Double, y: Double, w: Double, h: Double) {
-        try {
-            val rectClass = Class.forName("java.awt.geom.Rectangle2D\$Double")
-            val rectConstructor = rectClass.getConstructor(Double::class.javaPrimitiveType, Double::class.javaPrimitiveType, Double::class.javaPrimitiveType, Double::class.javaPrimitiveType)
-            val rectInstance = rectConstructor.newInstance(x, y, w, h)
-            
-            val setAnchorMethod = shape.javaClass.getMethod("setAnchor", Class.forName("java.awt.geom.Rectangle2D"))
-            setAnchorMethod.invoke(shape, rectInstance)
-            return
-        } catch (e: Throwable) {
-            Log.d("ConvertProcessor", "java.awt.geom.Rectangle2D missing, setting anchor via XML: ${e.message}")
-        }
-
-        try {
-            val xmlObject = shape.javaClass.getMethod("getXmlObject").invoke(shape) ?: return
-            val xfrm = getXfrmFromXmlObject(xmlObject) ?: return
-            
-            val off = try {
-                xfrm.javaClass.getMethod("getOff").invoke(xfrm) ?: xfrm.javaClass.getMethod("addNewOff").invoke(xfrm)
-            } catch (e: Throwable) {
-                xfrm.javaClass.getMethod("addNewOff").invoke(xfrm)
-            }
-            if (off != null) {
-                off.javaClass.getMethod("setX", Long::class.javaPrimitiveType).invoke(off, (x * 12700).toLong())
-                off.javaClass.getMethod("setY", Long::class.javaPrimitiveType).invoke(off, (y * 12700).toLong())
-            }
-
-            val ext = try {
-                xfrm.javaClass.getMethod("getExt").invoke(xfrm) ?: xfrm.javaClass.getMethod("addNewExt").invoke(xfrm)
-            } catch (e: Throwable) {
-                xfrm.javaClass.getMethod("addNewExt").invoke(xfrm)
-            }
-            if (ext != null) {
-                ext.javaClass.getMethod("setCx", Long::class.javaPrimitiveType).invoke(ext, (w * 12700).toLong())
-                ext.javaClass.getMethod("setCy", Long::class.javaPrimitiveType).invoke(ext, (h * 12700).toLong())
-            }
-        } catch (e: Throwable) {
-            Log.e("ConvertProcessor", "Failed to set shape anchor via XML", e)
-        }
     }
 
     private fun getPresentationSlideSize(slideShow: XMLSlideShow): Pair<Float, Float> {

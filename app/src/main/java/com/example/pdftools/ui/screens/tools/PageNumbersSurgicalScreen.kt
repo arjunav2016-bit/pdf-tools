@@ -717,7 +717,6 @@ fun PageNumbersSurgicalScreen(
         if (!isComplete) {
             PdfToolButton(
                 label = "Add Page Numbers",
-                accentColor = accentColor,
                 onClick = { viewModel.process(tool.id, context) },
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
                 enabled = !isProcessing

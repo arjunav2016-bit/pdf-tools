@@ -15,8 +15,5 @@ interface FavoriteDao {
     suspend fun delete(favorite: FavoriteEntity)
 
     @Query("SELECT EXISTS(SELECT 1 FROM favorites WHERE toolId = :toolId LIMIT 1)")
-    fun isFavoriteFlow(toolId: String): Flow<Boolean>
-
-    @Query("SELECT EXISTS(SELECT 1 FROM favorites WHERE toolId = :toolId LIMIT 1)")
     suspend fun isFavorite(toolId: String): Boolean
 }

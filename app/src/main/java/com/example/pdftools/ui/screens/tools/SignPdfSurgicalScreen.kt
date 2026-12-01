@@ -339,8 +339,7 @@ fun SignPdfSurgicalScreen(
                                     showDrawSignatureModal = true
                                 },
                                 modifier = Modifier.weight(1f),
-                                shape = RoundedCornerShape(10.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = accentColor)
+                                shape = RoundedCornerShape(10.dp)
                             ) {
                                 Icon(Icons.Default.Gesture, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
@@ -452,8 +451,7 @@ fun SignPdfSurgicalScreen(
                                         activeFieldIdForTextEditing = null
                                     },
                                     modifier = Modifier.weight(1f),
-                                    shape = RoundedCornerShape(10.dp),
-                                    colors = ButtonDefaults.buttonColors(containerColor = accentColor)
+                                    shape = RoundedCornerShape(10.dp)
                                 ) {
                                     Text("Apply")
                                 }
@@ -673,10 +671,9 @@ fun SignConfigPanel(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(52.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = accentColor),
             shape = RoundedCornerShape(12.dp)
         ) {
-            Text("Place Signature Fields", color = Color.White, fontWeight = FontWeight.Bold)
+            Text("Place Signature Fields", fontWeight = FontWeight.Bold)
             Spacer(modifier = Modifier.width(6.dp))
             Icon(Icons.Default.ArrowForward, contentDescription = null, modifier = Modifier.size(18.dp))
         }
@@ -995,12 +992,11 @@ fun SignaturePlacementCanvas(
                 modifier = Modifier
                     .weight(0.6f)
                     .height(48.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = accentColor),
                 shape = RoundedCornerShape(10.dp)
             ) {
                 Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(6.dp))
-                Text("Sign Document", color = Color.White, fontWeight = FontWeight.Bold)
+                Text("Sign Document", fontWeight = FontWeight.Bold)
             }
         }
     }
@@ -1289,10 +1285,9 @@ fun DrawSignatureModal(
                         },
                         enabled = hasSigned,
                         modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = accentColor)
+                        shape = RoundedCornerShape(12.dp)
                     ) {
-                        Text("Confirm Signature", color = Color.White)
+                        Text("Confirm Signature")
                     }
                 }
             }

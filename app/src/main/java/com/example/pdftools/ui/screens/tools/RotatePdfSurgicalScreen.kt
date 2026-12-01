@@ -396,7 +396,6 @@ fun RotatePdfSurgicalScreen(
         if (!isComplete) {
             PdfToolButton(
                 label = "Confirm Rotation",
-                accentColor = accentColor,
                 onClick = { viewModel.process(tool.id, context) },
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
                 enabled = (config.previewRotation != 0) && !isProcessing
